@@ -81,6 +81,12 @@
                 add-counter new-start
                 new-change nil))
 
+         ;; "\ No newline at end of file": a diff position like any
+         ;; line, but no line of either file
+         ((string-prefix-p "\\" diffline)
+          (setq relative (+ 1 relative)
+                new-change nil))
+
          ((string-prefix-p "-" diffline)
           (setq relative (+ 1 relative))
           (setq change `((type . "del")

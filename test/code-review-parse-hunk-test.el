@@ -118,5 +118,13 @@
               :to-equal `((old-line . 29)
                           (new-line . 20))))))
 
+(describe "NO NEWLINE AT END OF FILE"
+  (it "takes a diff position but no line of either file"
+    (let ((table (code-review-parse-hunk-table
+                  (concat "@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+c"))))
+      (expect (length table) :to-be 3)
+      (expect (a-get (-last-item table) (quote relative)) :to-be 4)
+      (expect (a-get (-last-item table) (quote ln)) :to-be 2))))
+
 (provide 'code-review-parse-diff-test)
 ;;; code-review-parse-diff-test.el ends here
