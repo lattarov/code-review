@@ -28,7 +28,8 @@
 ;;; Commentary:
 ;;
 ;; Review Pull Request in Emacs using a modern interface based on Magit Section
-;; and Transient.  Currently supports Github, Gitlab, and Bitbucket Cloud.
+;; and Transient.  Currently supports Github, Gitlab, Bitbucket Cloud, and
+;; Azure DevOps.
 ;;
 
 ;;; Code:

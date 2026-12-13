@@ -5,7 +5,7 @@
 # Code Review
 
 Package to help you perform code reviews from your VC provider. Currently
-supports Github and basic Gitlab and Bitbucket workflows.
+supports Github, Azure DevOps and basic Gitlab and Bitbucket workflows.
 
 ![Demo of code review package](./docs/code_review_demo.png)
 
@@ -136,6 +136,7 @@ for the setup and configuration.
 - [Github](./docs/github.md)
 - [Gitlab](./docs/gitlab.md)
 - [Bitbucket](./docs/bitbucket.md)
+- [Azure DevOps](./docs/azdo.md)
 
 # Keybindings
 
@@ -199,3 +200,11 @@ stewardship. Github Review made me more familiar with the problem domain and
 
 Thanks [Ag Ibragimov](https://github.com/agzam) for the amazing idea to use
 `magit-section` to build a more suitable interface to this problem.
+
+# Trademarks
+
+`code-review` is an independent project, not affiliated with, sponsored by or
+endorsed by Microsoft, GitHub, GitLab or Atlassian. Microsoft and Azure are
+trademarks of the Microsoft group of companies, GITHUB of GitHub, Inc., GITLAB of
+GitLab Inc. and Bitbucket of Atlassian, used here only to name the services
+`code-review` works with.
