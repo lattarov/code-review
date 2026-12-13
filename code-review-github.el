@@ -37,6 +37,25 @@
 (defclass code-review-github-repo (code-review-db-pullreq)
   ((callback            :initform nil)))
 
+(cl-defmethod code-review-forge-name ((_github code-review-github-repo))
+  "Name of the forge of a Github PR."
+  "Github")
+
+(cl-defmethod code-review-make-review-obj ((_github code-review-github-repo))
+  "Return an empty review to submit to Github."
+  (code-review-submit-github-review))
+
+(cl-defmethod code-review-make-replies-obj ((_github code-review-github-repo))
+  "Return empty replies to submit to Github."
+  (code-review-submit-github-replies))
+
+(cl-defmethod code-review-supports-p ((_github code-review-github-repo) feature)
+  "Non-nil if Github supports FEATURE."
+  (and (memq feature '(comment-review-without-feedback title milestone
+                                                       request-review suggestion
+                                                       promote-comment-to-issue))
+       t))
+
 (defgroup code-review-github nil
   "Interact with GitHub REST and GraphQL APIs."
   :group 'code-review)

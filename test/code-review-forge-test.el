@@ -57,6 +57,31 @@
     (expect (code-review-utils-build-obj '((forge . svn) (owner . "o") (repo . "r") (num . "7")))
             :to-throw 'error '("Forge not supported"))))
 
+;;; Dispatch
+
+(describe "The forge generics"
+  (dolist (case '((github "Github" code-review-submit-github-review-p code-review-submit-github-replies-p
+                          (comment-review-without-feedback title milestone request-review suggestion
+                                                           promote-comment-to-issue))
+                  (gitlab "Gitlab" code-review-submit-gitlab-review-p code-review-submit-gitlab-replies-p
+                          (comment-review-without-feedback title))
+                  (bitbucket "Bitbucket" code-review-submit-bitbucket-review-p
+                             code-review-submit-bitbucket-replies-p
+                             ())))
+    (describe (format "for %s" (car case))
+      :var (pr)
+      (before-each (setq pr (code-review-forge-test--pr (car case))))
+      (it "has a name" (expect (code-review-forge-name pr) :to-equal (nth 1 case)))
+      (it "makes review and replies objects"
+        (expect (funcall (nth 2 case) (code-review-make-review-obj pr)) :to-be-truthy)
+        (expect (funcall (nth 3 case) (code-review-make-replies-obj pr)) :to-be-truthy))
+      (it "supports what it should"
+        (dolist (feature '(comment-review-without-feedback title milestone request-review
+                                                           suggestion promote-comment-to-issue
+                                                           nonsense))
+          (expect (code-review-supports-p pr feature)
+                  :to-equal (and (memq feature (nth 4 case)) t)))))))
+
 ;;; Submitting
 
 (describe "The review and replies objects"
@@ -73,7 +98,10 @@
           (code-review--submit "APPROVE"))
         (expect (funcall (nth 1 case) review) :to-be-truthy)
         (expect (oref review pr) :to-be pr)
-        (expect (oref review state) :to-equal "APPROVE"))))
+        (expect (oref review state) :to-equal "APPROVE")
+        (let ((replies (code-review--replies-object pr)))
+          (expect (funcall (nth 2 case) replies) :to-be-truthy)
+          (expect (oref replies pr) :to-be pr)))))
 
   (describe "needing feedback"
     (let ((code-review-buffer-name "*code-review-forge-test*"))
@@ -104,7 +132,6 @@
       (spy-on 'switch-to-buffer-other-window)
       (spy-on 'code-review-comment-mode)
       (spy-on 'code-review-comment-add-or-edit)
-      (spy-on 'code-review-merge)
       (spy-on 'code-review--build-buffer)
       (spy-on 'code-review-db-update)
       (spy-on 'code-review-get-milestones)
@@ -161,13 +188,17 @@
       (describe "promoting a comment to an issue"
         (it "is not supported in Gitlab"
           (expect (run 'gitlab #'code-review-promote-comment-at-point-to-new-issue)
-                  :to-equal '("Promote comment to issue not supported in Gitlab yet."))))
+                  :to-equal '("Promote comment to issue not supported in Gitlab yet.")))
+        (it "is not supported in Bitbucket"
+          (expect (run 'bitbucket #'code-review-promote-comment-at-point-to-new-issue)
+                  :to-equal '("Promote comment to issue not supported in Bitbucket yet."))))
 
       (describe "merging"
         (dolist (strategy '(("merge" . code-review-merge-merge)
                             ("rebase" . code-review-merge-rebase)
                             ("squash" . code-review-merge-squash)))
           (it (format "with %s merges and refreshes a Github PR" (car strategy))
+            (spy-on 'code-review-merge)
             (expect (run 'github (cdr strategy)) :to-equal nil)
             (expect 'code-review-merge :to-have-been-called-with pr (car strategy))
             (expect (oref pr state) :to-equal "MERGED")
@@ -176,9 +207,8 @@
             (expect (run 'gitlab (cdr strategy))
                     :to-equal '("Not supported in Gitlab yet.")))
           (it (format "with %s is not supported in Bitbucket" (car strategy))
-            ;; known bug, fixed in a later commit: it says Gitlab
             (expect (run 'bitbucket (cdr strategy))
-                    :to-equal '("Not supported in Gitlab yet."))))))))
+                    :to-equal '("Not supported in Bitbucket yet."))))))))
 
 (describe "The interface methods a forge does not implement"
   (dolist (case '((gitlab "Gitlab") (bitbucket "Bitbucket")))
@@ -298,9 +328,8 @@
           (expect (alist-get 'login (alist-get 'author stored)) :to-equal "nick")))
       (it "asks for a token when it is missing"
         (setq diff '(error "Required Bitbucket token (set it)"))
-        ;; known bug, fixed in a later commit: the forge is called Unknown
         (expect (fetch 'bitbucket (code-review-forge-test--said-p "^Required"))
-                :to-equal '("Required Unknown token. Look at the README for how to setup your Personal Access Token"))))))
+                :to-equal '("Required Bitbucket token. Look at the README for how to setup your Personal Access Token"))))))
 
 ;;; Conversation
 

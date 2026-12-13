@@ -96,6 +96,26 @@
 (cl-defgeneric code-review-get-assignable-users (obj)
   "Get users that can review a PR for OBJ.")
 
+(cl-defgeneric code-review-forge-name (obj)
+  "Name of the forge that OBJ's PR lives in, as shown to the user.")
+
+(cl-defgeneric code-review-make-review-obj (obj)
+  "Return an empty review submission object for the forge of OBJ.")
+
+(cl-defgeneric code-review-make-replies-obj (obj)
+  "Return an empty replies submission object for the forge of OBJ.")
+
+(cl-defgeneric code-review-supports-p (obj feature)
+  "Non-nil if the forge of OBJ supports FEATURE.
+FEATURE is one of `comment-review-without-feedback' (a review with
+the COMMENT verdict does not need a feedback message), `title',
+`milestone', `request-review', `suggestion' (code suggestions in
+comments) and `promote-comment-to-issue'.")
+
+(cl-defmethod code-review-supports-p (_obj _feature)
+  "Nothing is supported by default."
+  nil)
+
 (cl-defgeneric code-review-request-review (obj user-ids callback)
   "Request for OBJ a list of USER-IDS to review a PR and call CALLBACK afterward.")
 

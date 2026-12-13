@@ -95,8 +95,14 @@
   (and (not (oref review-obj feedback))
        (not (string-equal (oref review-obj state) "APPROVE"))
        (not (and (string-equal (oref review-obj state) "COMMENT")
-                 (or (code-review-github-repo-p (oref review-obj pr))
-                     (code-review-gitlab-repo-p (oref review-obj pr)))))))
+                 (code-review-supports-p (oref review-obj pr)
+                                         'comment-review-without-feedback)))))
+
+(defun code-review--replies-object (pr)
+  "Return an empty replies submission object for the forge of PR."
+  (let ((obj (code-review-make-replies-obj pr)))
+    (oset obj pr pr)
+    obj))
 
 ;;;###autoload
 (defun code-review--submit (event &optional feedback only-reply?)
@@ -106,20 +112,8 @@ If you want only to submit replies, use ONLY-REPLY? as non-nil."
   (interactive)
   (setq code-review-comment-cursor-pos (point))
   (let* ((pr (code-review-db-get-pullreq))
-         (review-obj (cond
-                      ((code-review-github-repo-p pr)
-                       (code-review-submit-github-review))
-                      ((code-review-gitlab-repo-p pr)
-                       (code-review-submit-gitlab-review))
-                      ((code-review-bitbucket-repo-p pr)
-                       (code-review-submit-bitbucket-review))))
-         (replies-obj (cond
-                       ((code-review-github-repo-p pr)
-                        (code-review-submit-github-replies))
-                       ((code-review-gitlab-repo-p pr)
-                        (code-review-submit-gitlab-replies))
-                       ((code-review-bitbucket-repo-p pr)
-                        (code-review-submit-bitbucket-replies)))))
+         (review-obj (code-review-make-review-obj pr))
+         (replies-obj (code-review--replies-object pr)))
 
     (oset review-obj state event)
     (oset review-obj pr pr)
@@ -337,7 +331,7 @@ Optionally set a FEEDBACK message."
           (oset pr state "MERGED")
           (code-review-db-update pr)
           (code-review--build-buffer))
-      (code-review-gitlab-not-supported-message))))
+      (code-review-merge pr "merge"))))
 
 ;;;###autoload
 (defun code-review-merge-rebase ()
@@ -350,7 +344,7 @@ Optionally set a FEEDBACK message."
           (oset pr state "MERGED")
           (code-review-db-update pr)
           (code-review--build-buffer))
-      (code-review-gitlab-not-supported-message))))
+      (code-review-merge pr "rebase"))))
 
 ;;;###autoload
 (defun code-review-merge-squash ()
@@ -363,7 +357,7 @@ Optionally set a FEEDBACK message."
           (oset pr state "MERGED")
           (code-review-db-update pr)
           (code-review--build-buffer))
-      (code-review-gitlab-not-supported-message))))
+      (code-review-merge pr "squash"))))
 
 
 ;;;
@@ -391,8 +385,7 @@ Optionally set a FEEDBACK message."
   (interactive)
   (let ((buffer (get-buffer-create code-review-comment-buffer-name))
         (pr (code-review-db-get-pullreq)))
-    (if (or (code-review-github-repo-p pr)
-            (code-review-gitlab-repo-p pr))
+    (if (code-review-supports-p pr 'title)
         (progn
           (setq code-review-comment-cursor-pos (point))
           (setq code-review-comment-title? t)
@@ -402,10 +395,7 @@ Optionally set a FEEDBACK message."
             (insert ?\n)
             (switch-to-buffer-other-window buffer)
             (code-review-comment-mode)))
-      (message "Not supported in %s yet."
-               (cond
-                ((code-review-bitbucket-repo-p pr)
-                 "Bitbucket"))))))
+      (message "Not supported in %s yet." (code-review-forge-name pr)))))
 
 (defun code-review--labels-to-send (pr choices)
   "The PR has a list of CHOICES for labels that should be send.
@@ -473,7 +463,7 @@ If a valid ASSIGNEE is provided, use that instead."
   "Change the milestone for the current PR.  Sent immediately."
   (interactive)
   (let ((pr (code-review-db-get-pullreq)))
-    (if (code-review-github-repo-p pr)
+    (if (code-review-supports-p pr 'milestone)
         (progn
           (if-let (options (code-review-get-milestones pr))
               (let* ((choice (completing-read "Choose: " (a-keys options)))
@@ -488,12 +478,7 @@ If a valid ASSIGNEE is provided, use that instead."
                    (code-review-db-update pr)
                    (code-review--build-buffer))))
             (message "No milestone found.")))
-      (message "Not supported in %s yet."
-               (cond
-                ((code-review-gitlab-repo-p pr)
-                 "Gitlab")
-                ((code-review-bitbucket-repo-p pr)
-                 "Bitbucket"))))))
+      (message "Not supported in %s yet." (code-review-forge-name pr)))))
 
 ;;;###autoload
 (defun code-review-set-description ()
@@ -547,8 +532,9 @@ If a valid ASSIGNEE is provided, use that instead."
   "Promote comment at point to a new issue.  Sent immediately."
   (interactive)
   (let ((pr (code-review-db-get-pullreq)))
-    (if (code-review-gitlab-repo-p pr)
-        (message "Promote comment to issue not supported in Gitlab yet.")
+    (if (not (code-review-supports-p pr 'promote-comment-to-issue))
+        (message "Promote comment to issue not supported in %s yet."
+                 (code-review-forge-name pr))
       (let-alist (code-review-github-promote-comment-to-new-issue-data pr)
         (-> (code-review-comment-promote-to-issue
              :reference-link .reference-link
@@ -607,7 +593,7 @@ If a valid ASSIGNEE is provided, use that instead."
   "Request reviewer at point."
   (interactive)
   (let ((pr (code-review-db-get-pullreq)))
-    (if (code-review-github-repo-p pr)
+    (if (code-review-supports-p pr 'request-review)
         (progn
           (setq code-review-comment-cursor-pos (point))
           (let* ((line (buffer-substring-no-properties
@@ -618,12 +604,7 @@ If a valid ASSIGNEE is provided, use that instead."
                             (-second-item)
                             (string-trim))))
             (code-review-request-reviews login)))
-      (message "Not supported in %s yet."
-               (cond
-                ((code-review-gitlab-repo-p pr)
-                 "Gitlab")
-                ((code-review-bitbucket-repo-p pr)
-                 "Bitbucket"))))))
+      (message "Not supported in %s yet." (code-review-forge-name pr)))))
 
 ;;;###autoload
 (defun code-review-toggle-display-all-comments ()
@@ -659,19 +640,14 @@ If a valid ASSIGNEE is provided, use that instead."
   (interactive)
   (let ((section (magit-current-section))
         (pr (code-review-db-get-pullreq)))
-    (if (code-review-github-repo-p pr)
+    (if (code-review-supports-p pr 'suggestion)
         (progn
           (setq code-review-comment-cursor-pos (point))
           (with-slots (value type) section
             (if (string-equal type "hunk")
                 (code-review-comment-add-or-edit t)
               (message "Suggested not supported in this section."))))
-      (message "Not supported in %s yet."
-               (cond
-                ((code-review-gitlab-repo-p pr)
-                 "Gitlab")
-                ((code-review-bitbucket-repo-p pr)
-                 "Bitbucket"))))))
+      (message "Not supported in %s yet." (code-review-forge-name pr)))))
 
 ;;;###autoload
 (defun code-review-comment-jump-next ()

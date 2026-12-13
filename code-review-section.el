@@ -1648,17 +1648,10 @@ If you want to display a minibuffer MSG in the end."
     (advice-remove 'magit-diff-insert-file-section #'code-review-section--magit-diff-insert-file-section)
     (advice-remove 'magit-diff-wash-hunk #'code-review-section--magit-diff-wash-hunk)))
 
-(cl-defmethod code-review--auth-token-set? ((_github code-review-github-repo) res)
-  "Check if the RES has a message for auth token not set for GITHUB."
-  (string-prefix-p "Required Github token" (-first-item (a-get res 'error))))
-
-(cl-defmethod code-review--auth-token-set? ((_gitlab code-review-gitlab-repo) res)
-  "Check if the RES has a message for auth token not set for GITLAB."
-  (string-prefix-p "Required Gitlab token" (-first-item (a-get res 'error))))
-
-(cl-defmethod code-review--auth-token-set? ((_bitbucket code-review-bitbucket-repo) res)
-  "Check if the RES has a message for auth token not set for BITBUCKET."
-  (string-prefix-p "Required Bitbucket token" (-first-item (a-get res 'error))))
+(cl-defmethod code-review--auth-token-set? ((pr code-review-db-pullreq) res)
+  "Check if the RES has a message for auth token not set for the forge of PR."
+  (string-prefix-p (format "Required %s token" (code-review-forge-name pr))
+                   (-first-item (a-get res 'error))))
 
 (cl-defmethod code-review--auth-token-set? (obj res)
   "Default catch all unknown values passed to this function as OBJ and RES."
@@ -1818,12 +1811,7 @@ If you want to provide a MSG for the end of the process."
                   (progn
                     (progress-reporter-done progress)
                     (message "Required %s token. Look at the README for how to setup your Personal Access Token"
-                             (cond
-                              ((code-review-github-repo-p obj)
-                               "Github")
-                              ((code-review-gitlab-repo-p obj)
-                               "Gitlab")
-                              (t "Unknown"))))
+                             (code-review-forge-name obj)))
                 (code-review--internal-build obj progress x buff-name msg))))
           (deferred:error it
             (lambda (err)

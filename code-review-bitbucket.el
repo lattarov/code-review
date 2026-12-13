@@ -41,6 +41,18 @@
 (defclass code-review-bitbucket-repo (code-review-db-pullreq)
   ((callback            :initform nil)))
 
+(cl-defmethod code-review-forge-name ((_bitbucket code-review-bitbucket-repo))
+  "Name of the forge of a Bitbucket PR."
+  "Bitbucket")
+
+(cl-defmethod code-review-make-review-obj ((_bitbucket code-review-bitbucket-repo))
+  "Return an empty review to submit to Bitbucket."
+  (code-review-submit-bitbucket-review))
+
+(cl-defmethod code-review-make-replies-obj ((_bitbucket code-review-bitbucket-repo))
+  "Return empty replies to submit to Bitbucket."
+  (code-review-submit-bitbucket-replies))
+
 (defun code-review-bitbucket-errback (&rest m)
   "Error callback, displays the error message M."
   (let-alist m

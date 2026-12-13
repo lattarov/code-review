@@ -53,6 +53,22 @@
 (defclass code-review-gitlab-repo (code-review-db-pullreq)
   ((callback :initform nil)))
 
+(cl-defmethod code-review-forge-name ((_gitlab code-review-gitlab-repo))
+  "Name of the forge of a Gitlab PR."
+  "Gitlab")
+
+(cl-defmethod code-review-make-review-obj ((_gitlab code-review-gitlab-repo))
+  "Return an empty review to submit to Gitlab."
+  (code-review-submit-gitlab-review))
+
+(cl-defmethod code-review-make-replies-obj ((_gitlab code-review-gitlab-repo))
+  "Return empty replies to submit to Gitlab."
+  (code-review-submit-gitlab-replies))
+
+(cl-defmethod code-review-supports-p ((_gitlab code-review-gitlab-repo) feature)
+  "Non-nil if Gitlab supports FEATURE."
+  (and (memq feature '(comment-review-without-feedback title)) t))
+
  (defvar code-review-gitlab-line-diff-mapping nil
   "Hold structure to convert Line number position into diff positions.
 For internal usage only.")
