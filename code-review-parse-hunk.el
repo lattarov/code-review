@@ -119,11 +119,11 @@
                 add-counter (1+ add-counter)
                 del-counter (1+ del-counter)
                 new-change t)))
+        ;; push then reverse: appending each line copied the whole
+        ;; table every time, quadratic on large files
         (when new-change
-          (if (not res)
-              (setq res (list change))
-            (setq res (append res (list change))))))
-      res)))
+          (push change res)))
+      (nreverse res))))
 
 (defun code-review-parse-hunk-relative-pos (hunktable line-obj)
   "Given a HUNKTABLE (`code-review-parse-hunk-table') and LINE-OBJ return absolute diff pos."
