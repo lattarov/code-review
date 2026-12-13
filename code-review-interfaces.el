@@ -119,6 +119,10 @@ comments) and `promote-comment-to-issue'.")
   "Nothing is supported by default."
   nil)
 
+(cl-defgeneric code-review-ediff (obj worktree)
+  "Compare the file at point of OBJ's review with Ediff.
+Compare the PR's base and head, or the base and the WORKTREE file.")
+
 (cl-defgeneric code-review-local-repo (obj)
   "Return the directory of the local clone of OBJ's repository, or nil.")
 

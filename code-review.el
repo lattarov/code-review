@@ -8,7 +8,7 @@
 ;; Version: 0.0.7
 ;; Keywords: git, tools, vc
 ;; Homepage: https://github.com/wandersoncferreira/code-review
-;; Package-Requires: ((emacs "29.1") (closql "1.2.0") (magit "3.0.0") (transient "0.3.7") (a "1.0.0") (ghub "3.5.1") (uuidgen "1.2") (deferred "0.5.1") (markdown-mode "2.4") (forge "0.3.0") (emojify "1.2"))
+;; Package-Requires: ((emacs "29.1") (closql "1.2.0") (magit "4.6.0") (transient "0.3.7") (a "1.0.0") (ghub "3.5.1") (uuidgen "1.2") (deferred "0.5.1") (markdown-mode "2.4") (forge "0.3.0") (emojify "1.2"))
 
 ;; This file is not part of GNU Emacs
 
@@ -131,6 +131,13 @@ OUTDATED."
 
 ;;; Transient
 
+;;;###autoload
+(defun code-review-ediff-dwim (&optional worktree)
+  "Compare the file at point between the PR's base and head with Ediff.
+With a prefix argument, compare the base with the WORKTREE file."
+  (interactive "P")
+  (code-review-ediff (code-review-db-get-pullreq) worktree))
+
 (transient-define-prefix code-review-transient-api ()
   "Code Review."
   [["Review"
@@ -170,6 +177,11 @@ OUTDATED."
     (define-key map (kbd "C-c RET") 'code-review-submit-single-diff-comment-at-point)
     (define-key map (kbd "C-c C-s") 'code-review-comment-code-suggestion)
     (define-key map (kbd "G") 'code-review-reload)
+    (define-key map (kbd "e") 'code-review-ediff-dwim)
+    (define-key map (kbd "E") 'code-review-ediff-dwim)
+    ;; Remaps also apply to keys bound by evil-collection's magit list.
+    (define-key map [remap magit-ediff-dwim] 'code-review-ediff-dwim)
+    (define-key map [remap magit-ediff] 'code-review-ediff-dwim)
     ;; magit's visit commands only know the working tree here; visit the
     ;; reviewed revisions instead
     (define-key map [remap magit-diff-visit-file] 'code-review-visit-file)

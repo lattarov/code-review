@@ -113,7 +113,35 @@
         (expect 'magit-diff-visit-file :to-have-been-called))
       (it "replaces magit's visit commands"
         (with-current-buffer code-review-visit-test--buffer
-          (expect (command-remapping 'magit-diff-visit-file) :to-be 'code-review-visit-file))))))
+          (expect (command-remapping 'magit-diff-visit-file) :to-be 'code-review-visit-file)))))
+
+  (describe "comparing with Ediff"
+    :var (buffers)
+    (before-each
+      (setq buffers nil)
+      (spy-on 'magit-ediff-buffers :and-call-fake (lambda (a b) (setq buffers (list a b)))))
+    (after-each
+      (setq ediff-startup-hook nil)
+      (dolist (b buffers) (when (buffer-live-p b) (kill-buffer b))))
+    (cl-flet ((ediff-at (regexp &optional worktree)
+                (with-current-buffer code-review-visit-test--buffer
+                  (code-review-visit-test--goto regexp)
+                  (code-review-ediff-dwim worktree))
+                (mapcar (lambda (b) (with-current-buffer b (buffer-string))) buffers)))
+      (it "shows the merge base and the head, ready to jump to the line"
+        (expect (ediff-at "^-two") :to-equal '("one\ntwo\nthree\nfour\n"
+                                               "one\nTWO\n2b\nthree\nfour\n"))
+        (expect (length ediff-startup-hook) :to-equal 1))
+      (it "shows the base and the working tree file with a prefix argument"
+        (ediff-at "^ three" t)
+        (expect (buffer-file-name (cadr buffers))
+                :to-equal (expand-file-name "src/a.c" dir)))
+      (it "shows an added file next to an empty buffer, as magit does"
+        (expect (ediff-at "^\\+n3") :to-equal '("" "n1\nn2\nn3\n")))
+      (it "lets magit guess when the PR's revisions are not known"
+        (spy-on 'magit-ediff-dwim)
+        (code-review-ediff (code-review-github-repo) nil)
+        (expect 'magit-ediff-dwim :to-have-been-called)))))
 
 (provide 'code-review-visit-test)
 ;;; code-review-visit-test.el ends here

@@ -33,6 +33,7 @@
 (require 'code-review-bitbucket)
 (require 'code-review-gitlab)
 (require 'code-review-github)
+(require 'magit-ediff)
 (require 'let-alist)
 
 (defcustom code-review-always-restrict-approval? nil
@@ -749,7 +750,7 @@ If a valid ASSIGNEE is provided, use that instead."
 (code-review-set-obsolete-fns)
 
 ;;;
-;;;; * Visit files
+;;;; * Visit files and compare them
 ;;;
 
 ;; The review buffer is not a `magit-diff-mode' buffer, so magit's own
@@ -831,6 +832,52 @@ PR's revisions are not known."
   "Visit the working tree version of the file at point, if it exists."
   (interactive)
   (code-review-visit-file t))
+
+(defun code-review--ediff-goto-on-start (buffer-a buffer-b side line)
+  "Once Ediff starts on BUFFER-A and BUFFER-B, go to the difference at LINE.
+LINE is in BUFFER-A when SIDE is `left', in BUFFER-B otherwise."
+  (letrec ((hook
+            (lambda ()
+              (when (and (eq ediff-buffer-A buffer-a) (eq ediff-buffer-B buffer-b))
+                (remove-hook 'ediff-startup-hook hook)
+                (ignore-errors
+                  (let* ((type (if (eq side 'left) 'A 'B))
+                         (buffer (if (eq side 'left) buffer-a buffer-b))
+                         (pos (with-current-buffer buffer
+                                (save-excursion (goto-char (point-min))
+                                                (forward-line (1- line))
+                                                (point)))))
+                    ;; already 1-based, as `ediff-jump-to-difference' wants
+                    (ediff-jump-to-difference (ediff-diff-at-point type pos))))))))
+    (add-hook 'ediff-startup-hook hook)))
+
+(defun code-review--ediff-find-file (rev file)
+  "Buffer of FILE at REV for Ediff, empty when FILE does not exist there.
+Follows `magit-ediff-use-indirect-buffers' as magit's Ediff commands do."
+  (let ((buffer (magit-find-file-noselect rev file t 'ediff)))
+    (if (bound-and-true-p magit-ediff-use-indirect-buffers)
+        (make-indirect-buffer buffer (generate-new-buffer-name (buffer-name buffer)) t)
+      buffer)))
+
+(cl-defmethod code-review-ediff (pr worktree)
+  "Compare the file at point between PR's merge base and head with Ediff.
+With WORKTREE, compare the merge base with the working tree file.  As
+in magit, a side where the file does not exist is an empty buffer.  Let
+magit guess what to compare when the PR's revisions are not known."
+  (let* ((dir (code-review-local-repo pr))
+         (revisions (and dir (code-review-revisions pr dir))))
+    (if (not revisions)
+        (call-interactively #'magit-ediff-dwim)
+      (let* ((file (code-review--file-at-point))
+             (at (code-review--diff-line-at-point))
+             (default-directory dir)
+             (base (car revisions))
+             (old (code-review--base-name revisions file))
+             (buffer-a (code-review--ediff-find-file base old))
+             (buffer-b (code-review--ediff-find-file (if worktree "{worktree}" (cdr revisions)) file)))
+        (when at
+          (code-review--ediff-goto-on-start buffer-a buffer-b (car at) (cdr at)))
+        (magit-ediff-buffers buffer-a buffer-b)))))
 
 (provide 'code-review-actions)
 ;;; code-review-actions.el ends here
