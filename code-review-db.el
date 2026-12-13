@@ -30,6 +30,7 @@
 ;;; Code:
 
 (require 'a)
+(require 'cl-lib)
 (require 'closql)
 (require 'eieio)
 (require 'uuidgen)
@@ -281,12 +282,16 @@
 
 ;; ...
 
+(defvar code-review-db-prune-on-open)
+
 (defun code-review-db--pullreq-create (obj)
   "Create a pullreq db object from OBJ."
   (let* ((pr-id (uuidgen-4)))
     (oset obj id pr-id)
     (closql-insert (code-review-db) obj t)
-    (setq code-review-db--pullreq-id pr-id)))
+    (setq code-review-db--pullreq-id pr-id)
+    (when code-review-db-prune-on-open
+      (code-review-db--prune-safely))))
 
 (defun code-review-db-get-pr-alist ()
   "Get pr-alist from ID."
@@ -543,6 +548,94 @@ Very Bad Performance!."
            (oref pr raw-comments))))
     (oset pr raw-comments new-comments)
     (closql-insert (code-review-db) pr t)))
+
+;;; Pruning
+
+;; Each PR open inserts a new pullreq row holding the whole diff and
+;; infos, and nothing deleted them: the database grew by megabytes a day.
+
+(defcustom code-review-db-keep-pullreqs 20
+  "Number of most recently opened PRs whose data the database keeps.
+Older PRs, and older copies of any PR (each open stores a new one), are
+deleted by `code-review-db-prune'.  Reviews saved as unfinished and the
+current PR are always kept."
+  :group 'code-review
+  :type 'natnum)
+
+(defcustom code-review-db-prune-on-open t
+  "Whether opening a PR prunes the database (see `code-review-db-prune')."
+  :group 'code-review
+  :type 'boolean)
+
+(defcustom code-review-db-vacuum-threshold (* 16 1024 1024)
+  "Free bytes in the database file above which pruning also shrinks the file."
+  :group 'code-review
+  :type 'natnum)
+
+(defun code-review-db--live-pullreq-ids ()
+  "Ids of the PRs in use: the current one."
+  (and code-review-db--pullreq-id (list code-review-db--pullreq-id)))
+
+(defun code-review-db--always-kept-p (id saved finished live)
+  "Non-nil when the PR row ID is never deleted.
+That is when it is in use (in LIVE, see `code-review-db--live-pullreq-ids')
+or a review saved (SAVED) but not FINISHED."
+  (or (member id live) (and saved (not finished))))
+
+(defun code-review-db--prunable-ids (rows live keep)
+  "Ids among ROWS to delete, keeping the KEEP most recent PRs.
+ROWS are (ID OWNER REPO NUMBER SAVED FINISHED), newest first.  Rows
+whose id is in LIVE, and reviews saved as unfinished, are kept and do
+not count; for the other rows, only the newest copy of a PR is kept."
+  (let ((prs nil) (kept 0) (victims nil))
+    (pcase-dolist (`(,id ,owner ,repo ,number ,saved ,finished) rows)
+      (let ((pr (list owner repo number)))
+        (cond ((code-review-db--always-kept-p id saved finished live)
+               (cl-pushnew pr prs :test #'equal))
+              ((member pr prs) (push id victims))
+              (t (push pr prs)
+                 (if (< kept keep)
+                     (cl-incf kept)
+                   (push id victims))))))
+    victims))
+
+(defun code-review-db--file-size ()
+  "Size of the database file in bytes, or 0."
+  (or (file-attribute-size (file-attributes code-review-db-database-file)) 0))
+
+(defun code-review-db-prune (&optional force-vacuum)
+  "Delete stale PR data from the database; return how many PRs were deleted.
+See `code-review-db-keep-pullreqs'.  Shrink the file when much of it is
+free, or when FORCE-VACUUM (interactively, when anything was deleted)."
+  (interactive (list t))
+  (let* ((db (code-review-db))
+         (before (code-review-db--file-size))
+         (rows (emacsql db [:select [id owner repo number saved finished] :from pullreq
+                            :order-by [(desc rowid)]]))
+         (victims (code-review-db--prunable-ids rows (code-review-db--live-pullreq-ids)
+                                                code-review-db-keep-pullreqs)))
+    (when victims
+      ;; buffer, path and comment rows follow through the foreign keys
+      (closql-with-transaction db
+        (emacsql db [:delete :from pullreq :where (in id $v1)] (vconcat victims))))
+    (when (or (and force-vacuum victims)
+              (> (* (caar (emacsql db [:pragma page-size]))
+                    (caar (emacsql db [:pragma freelist-count])))
+                 code-review-db-vacuum-threshold))
+      (emacsql db [:vacuum]))
+    (when (called-interactively-p 'interactive)
+      (message "Deleted %d stale PR row%s; database %.1f MB → %.1f MB"
+               (length victims) (if (= 1 (length victims)) "" "s")
+               (/ before 1048576.0) (/ (code-review-db--file-size) 1048576.0)))
+    (length victims)))
+
+(defun code-review-db--prune-safely ()
+  "Run `code-review-db-prune', reporting errors instead of signaling them.
+Pruning must never break opening a PR."
+  (condition-case err
+      (code-review-db-prune)
+    (error (message "code-review: pruning the database failed: %s"
+                    (error-message-string err)))))
 
 (provide 'code-review-db)
 ;;; code-review-db.el ends here
