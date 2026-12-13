@@ -792,6 +792,31 @@ INDENT count of spaces are added at the start of every line."
     map)
   "Keymaps for comment section.")
 
+(defun code-review--sort-by-creation (comments)
+  "Sort the COMMENTS alists by their createdAt, oldest first."
+  (--sort
+   (< (time-to-seconds (date-to-time (a-get it 'createdAt)))
+      (time-to-seconds (date-to-time (a-get other 'createdAt))))
+   comments))
+
+(defun code-review--insert-conversation-comment (obj created-at &optional padded? reactions)
+  "Insert the conversation comment OBJ, created at CREATED-AT.
+OBJ is a `code-review-comment-section'.  With PADDED?, leave an empty
+line between its heading and its body.  Show the REACTIONS, a list of
+`code-review-reaction-section'."
+  (magit-insert-section (code-review-comment-section obj)
+    (insert (concat
+             (propertize (format "@%s" (oref obj author)) 'font-lock-face (oref obj face))
+             " - "
+             (propertize (code-review-utils--format-timestamp created-at) 'face 'code-review-timestamp-face)))
+    (magit-insert-heading)
+    (when padded?
+      (insert ?\n))
+    (code-review-insert-comment-lines obj)
+    (when reactions
+      (code-review-comment-insert-reactions reactions "comment" (oref obj id)))
+    (insert ?\n)))
+
 (cl-defmethod code-review--insert-conversation-section ((github code-review-github-repo))
   "Function to insert conversation section for GITHUB PRs."
   (let-alist (oref github raw-infos)
@@ -800,9 +825,7 @@ INDENT count of spaces are added at the start of every line."
                                   (lambda (n)
                                     (not (string-empty-p (a-get n 'bodyHTML)))))
                                  (append .comments.nodes)
-                                 (--sort
-                                  (< (time-to-seconds (date-to-time (a-get it 'createdAt)))
-                                     (time-to-seconds (date-to-time (a-get other 'createdAt))))))))
+                                 (code-review--sort-by-creation))))
       (when (not list-of-comments)
         (insert (propertize "No conversation found." 'font-lock-face 'magit-dimmed))
         (insert ?\n))
@@ -822,20 +845,8 @@ INDENT count of spaces are added at the start of every line."
                      :id (a-get c 'databaseId)
                      :typename (a-get c 'typename)
                      :reactions reaction-objs)))
-          (magit-insert-section (code-review-comment-section obj)
-            (insert (concat
-                     (propertize (format "@%s" (oref obj author)) 'font-lock-face (oref obj face))
-                     " - "
-                     (propertize (code-review-utils--format-timestamp (a-get c 'createdAt)) 'face 'code-review-timestamp-face)))
-            (magit-insert-heading)
-            (insert ?\n)
-            (code-review-insert-comment-lines obj)
-            (when reactions
-              (code-review-comment-insert-reactions
-               reaction-objs
-               "comment"
-               (a-get c 'databaseId)))
-            (insert ?\n))))
+          (code-review--insert-conversation-comment
+           obj (a-get c 'createdAt) t reaction-objs)))
       (insert ?\n))))
 
 (cl-defmethod code-review--insert-conversation-section ((gitlab code-review-gitlab-repo))
@@ -855,36 +866,19 @@ INDENT count of spaces are added at the start of every line."
                            :author (a-get-in c (list 'author 'login))
                            :msg (a-get c 'bodyHTML)
                            :id (a-get c 'databaseId))))
-                (magit-insert-section (code-review-comment-section obj)
-                  (insert (concat
-                           (propertize (format "@%s" (oref obj author)) 'font-lock-face (oref obj face))
-                           " - "
-                           (propertize (code-review-utils--format-timestamp (a-get c 'createdAt)) 'face 'code-review-timestamp-face)))
-                  (magit-insert-heading)
-                  (code-review-insert-comment-lines obj)
-                  (insert ?\n))))))))))
+                (code-review--insert-conversation-comment
+                 obj (a-get c 'createdAt))))))))))
 
 (cl-defmethod code-review--insert-conversation-section ((bitbucket code-review-bitbucket-repo))
   (let-alist (oref bitbucket raw-infos)
-    (let ((list-of-comments (--sort
-                             (< (time-to-seconds (date-to-time (a-get it 'createdAt)))
-                                (time-to-seconds (date-to-time (a-get other 'createdAt))))
-                             .comments.nodes)))
-      (dolist (c list-of-comments)
-        (let* ((obj (code-review-comment-section
-                     :author (a-get-in c (list 'author 'login))
-                     :msg (a-get c 'bodyHTML)
-                     :id (a-get c 'databaseId)
-                     :typename (a-get c 'typename))))
-          (magit-insert-section (code-review-comment-section obj)
-            (insert (concat
-                     (propertize (format "@%s" (oref obj author)) 'font-lock-face (oref obj face))
-                     " - "
-                     (propertize (code-review-utils--format-timestamp (a-get c 'createdAt)) 'face 'code-review-timestamp-face)))
-            (magit-insert-heading)
-            (insert ?\n)
-            (code-review-insert-comment-lines obj)
-            (insert ?\n)))))))
+    (dolist (c (code-review--sort-by-creation .comments.nodes))
+      (let* ((obj (code-review-comment-section
+                   :author (a-get-in c (list 'author 'login))
+                   :msg (a-get c 'bodyHTML)
+                   :id (a-get c 'databaseId)
+                   :typename (a-get c 'typename))))
+        (code-review--insert-conversation-comment
+         obj (a-get c 'createdAt) t)))))
 
 (defun code-review-section-insert-top-level-comments ()
   "Insert general comments for the PULL-REQUEST in the buffer."
