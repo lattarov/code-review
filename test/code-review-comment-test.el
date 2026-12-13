@@ -109,6 +109,7 @@
               :and-call-fake (lambda (_pr msg _cb) (setq sent msg)))
       (code-review-submit-single-top-level-comment)
       (with-current-buffer code-review-comment-buffer-name
+        (expect (eval (cadr header-line-format) t) :to-match "post the comment now")
         (goto-char (point-max))
         (insert "hello")
         (code-review-comment-commit))

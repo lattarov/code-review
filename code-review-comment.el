@@ -119,6 +119,58 @@ For internal usage only.")
         code-review-comment-send? nil
         code-review-comment-suggestion? nil))
 
+;;; Edit buffer display
+
+(defvar code-review-comment--window-config nil
+  "Window configuration to restore when the edit buffer is closed.")
+
+(defun code-review-comment--display (buffer)
+  "Show BUFFER alone in the selected frame.
+The window layout is restored by `code-review-comment--close'.
+`switch-to-buffer' bypasses `display-buffer-alist', so popup rules do
+not shrink the buffer into a side window."
+  ;; Only `code-review-submit-single-top-level-comment' sets it, once its
+  ;; editor is open: a flag left by an editor closed some other way
+  ;; than C-c C-k must not turn this comment into a single one.
+  (setq code-review-comment-single-comment? nil)
+  (unless (and code-review-comment--window-config
+               (eq (get-buffer-window buffer) (selected-window)))
+    (setq code-review-comment--window-config (current-window-configuration)))
+  (when (window-minibuffer-p) (select-window (get-mru-window nil nil t)))
+  (switch-to-buffer buffer)
+  (delete-other-windows (get-buffer-window buffer)))
+
+(defun code-review-comment--close (&optional buffer)
+  "Kill BUFFER (default: the current one) and restore the window layout.
+Never deletes a frame, so it is safe in an emacsclient frame."
+  (let ((config code-review-comment--window-config))
+    (setq code-review-comment--window-config nil)
+    (when (buffer-live-p (or buffer (current-buffer)))
+      (let ((kill-buffer-query-functions nil))
+        (kill-buffer (or buffer (current-buffer)))))
+    (when config
+      (set-window-configuration config))
+    (when (get-buffer code-review-buffer-name)
+      (set-buffer code-review-buffer-name))))
+
+(defun code-review-comment--action ()
+  "Describe what committing the edit buffer does."
+  (cond (code-review-comment-description? "update the PR description")
+        (code-review-comment-title? "update the PR title")
+        (code-review-comment-feedback? "save your review feedback")
+        (code-review-promote-comment-to-issue? "create the issue")
+        ((or code-review-comment-send? code-review-comment-single-comment?)
+         "post the comment now")
+        (t "add the comment to your review (sent when you submit it)")))
+
+(defun code-review-comment--header-line ()
+  "Header line listing the keys of `code-review-comment-mode'."
+  (substitute-command-keys
+   (concat "\\<code-review-comment-mode-map>"
+           "\\[code-review-comment-commit] " (code-review-comment--action)
+           "   \\[code-review-comment-quit] cancel"
+           "   \\[code-review-input-mention-user-at-point] mention someone")))
+
 ;;; Comment C_UD
 
 (defun code-review-comment-add (&optional msg)
@@ -129,7 +181,7 @@ Optionally define a MSG."
       (erase-buffer)
       (insert (if msg msg code-review-comment-buffer-msg))
       (insert ?\n)
-      (switch-to-buffer-other-window buffer)
+      (code-review-comment--display buffer)
       (code-review-comment-mode))))
 
 (defun code-review-comment-edit ()
@@ -141,7 +193,7 @@ Optionally define a MSG."
         (insert (oref value msg))
         (insert ?\n)
         (goto-char (point-min)))
-      (switch-to-buffer-other-window buffer)
+      (code-review-comment--display buffer)
       (code-review-comment-mode))))
 
 ;;; handlers ADD or EDIT
@@ -362,10 +414,7 @@ Inform if a SUGGESTION-CODE? is being proposed."
         (when (or code-review-comment-description? code-review-comment-title?)
           (kill-new comment-text))
 
-        (kill-buffer (current-buffer))
-        (if (= 1 (length (window-list (window-frame (selected-window)))))
-            (delete-frame (window-frame (selected-window)))
-          (delete-window (selected-window)))
+        (code-review-comment--close buffer)
 
         (cond
 
@@ -457,13 +506,12 @@ Inform if a SUGGESTION-CODE? is being proposed."
 (defun code-review-comment-quit ()
   "Quit the comment window."
   (interactive)
-  (kill-buffer (current-buffer))
-  (if (= 1 (length (window-list (window-frame (selected-window)))))
-      (delete-frame (window-frame (selected-window)))
-    (delete-window (selected-window)))
-  (with-current-buffer (get-buffer code-review-buffer-name)
-    (goto-char code-review-comment-cursor-pos)
-    (code-review-comment-reset-global-vars)))
+  (code-review-comment--close)
+  (when-let* ((review (get-buffer code-review-buffer-name)))
+    (with-current-buffer review
+      (when code-review-comment-cursor-pos
+        (goto-char code-review-comment-cursor-pos))))
+  (code-review-comment-reset-global-vars))
 
 (defvar code-review-comment-mode-map
   (let ((map (copy-keymap markdown-mode-map)))
@@ -474,7 +522,11 @@ Inform if a SUGGESTION-CODE? is being proposed."
     map))
 
 (define-derived-mode code-review-comment-mode markdown-mode "Code Review Comment"
-  "Code Review Comment.")
+  "Edit a comment, the review feedback, or the PR title or description.
+\\<code-review-comment-mode-map>\\[code-review-comment-commit] sends, \\[code-review-comment-quit] cancels.
+
+\\{code-review-comment-mode-map}"
+  (setq-local header-line-format '(:eval (code-review-comment--header-line))))
 
 (provide 'code-review-comment)
 ;;; code-review-comment.el ends here

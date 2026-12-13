@@ -129,7 +129,7 @@
 (describe "Commands only some forges support"
   (let (pr)
     (before-each
-      (spy-on 'switch-to-buffer-other-window)
+      (spy-on 'code-review-comment--display)
       (spy-on 'code-review-comment-mode)
       (spy-on 'code-review-comment-add-or-edit)
       (spy-on 'code-review--build-buffer)

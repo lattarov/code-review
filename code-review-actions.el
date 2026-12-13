@@ -239,10 +239,13 @@ Optionally set a FEEDBACK message."
 (defun code-review-submit-single-top-level-comment ()
   "Submit a single comment without an attached Review."
   (interactive)
-  ;; set, not let-bound: C-c C-c in the editor runs after this returns
-  (setq code-review-comment-single-comment? t)
   (code-review-comment-add
-   code-review-comment-single-comment-msg))
+   code-review-comment-single-comment-msg)
+  ;; set, not let-bound: C-c C-c in the editor runs after this returns.
+  ;; After opening it: opening an editor clears the flag, so that one
+  ;; left behind by an editor closed without C-c C-k cannot send the
+  ;; next comment as a single one.
+  (setq code-review-comment-single-comment? t))
 
 ;;;###autoload
 (defun code-review-submit-single-diff-comment-at-point ()
@@ -376,7 +379,7 @@ Optionally set a FEEDBACK message."
       (erase-buffer)
       (insert (or (oref pr feedback) code-review-comment-feedback-msg))
       (insert ?\n)
-      (switch-to-buffer-other-window buffer)
+      (code-review-comment--display buffer)
       (code-review-comment-mode))))
 
 ;;;###autoload
@@ -393,7 +396,7 @@ Optionally set a FEEDBACK message."
             (erase-buffer)
             (insert (oref pr title))
             (insert ?\n)
-            (switch-to-buffer-other-window buffer)
+            (code-review-comment--display buffer)
             (code-review-comment-mode)))
       (message "Not supported in %s yet." (code-review-forge-name pr)))))
 
@@ -493,7 +496,7 @@ If a valid ASSIGNEE is provided, use that instead."
       (insert (-> (oref pr raw-infos)
                   (a-get 'bodyText)))
       (insert ?\n)
-      (switch-to-buffer-other-window buffer)
+      (code-review-comment--display buffer)
       (code-review-comment-mode))))
 
 ;;;
