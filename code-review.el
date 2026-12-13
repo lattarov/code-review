@@ -45,6 +45,7 @@
 (require 'code-review-faces)
 (require 'code-review-actions)
 (require 'code-review-azdo)
+(require 'code-review-azdo-complete)
 
 (defgroup code-review nil
   "Code Review tool for VC forges."
@@ -355,7 +356,8 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
    :if code-review--azdo-p
    [("v" "Vote" code-review-azdo-vote)
     ("t" "Thread status at point" code-review-set-thread-status)
-    ("R" "Add reviewers (C-u: required)" code-review-azdo-add-reviewer)]
+    ("R" "Add reviewers (C-u: required)" code-review-azdo-add-reviewer)
+    ("C" "Complete / auto-complete / draft" code-review-azdo-complete)]
    [("u" "Mark threads read" code-review-azdo-mark-read)
     ("b" "Browse PR / file" code-review-azdo-browse)]])
 
@@ -390,6 +392,7 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
    :if code-review--azdo-p
    ("v" "Vote" code-review-azdo-vote)
    ("R" "Add reviewers (C-u: required)" code-review-azdo-add-reviewer)
+   ("C" "Complete / auto-complete / draft" code-review-azdo-complete)
    ("u" "Mark threads read" code-review-azdo-mark-read)
    ("s s" "Thread status at point" code-review-set-thread-status)
    ("b" "Browse PR / file" code-review-azdo-browse)]

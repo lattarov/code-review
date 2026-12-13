@@ -380,6 +380,7 @@
     (setq fetches nil)
     (spy-on 'code-review-azdo-local-repo :and-return-value temporary-file-directory)
     (spy-on 'code-review-azdo--refresh-people)
+    (spy-on 'code-review-azdo--refresh-merge-policy)
     (spy-on 'code-review-diff-deferred
             :and-call-fake (lambda (_obj) (deferred:succeed (code-review-azdo-test--diff))))
     (spy-on 'code-review-infos-deferred

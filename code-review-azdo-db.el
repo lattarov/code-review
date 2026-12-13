@@ -282,6 +282,30 @@ Teams and groups are included when TEAMS is non-nil."
                             VALUES (?, ?, ?, ?)"
                         (list key pr-id tid updated))))))
 
+;;;; Branch merge policies
+
+(defun code-review-azdo-db-merge-policy (key ref)
+  "Cached merge policy of branch REF in repository KEY, or nil.
+A plist (:allowed STRATEGIES :protected BOOL :fetched SECONDS)."
+  (pcase (car (sqlite-select (code-review-azdo-db)
+                             "SELECT allowed, protected, fetched FROM merge_policies
+                              WHERE repo_key = ? AND ref = ?"
+                             (list key ref)))
+    (`(,allowed ,protected ,fetched)
+     (list :allowed (code-review-azdo-db--read allowed)
+           :protected (eql protected 1)
+           :fetched fetched))))
+
+(defun code-review-azdo-db-put-merge-policy (key ref allowed protected)
+  "Record the merge policy of branch REF in repository KEY.
+ALLOWED are the strategies its policies allow; PROTECTED means it has
+policies at all."
+  (sqlite-execute (code-review-azdo-db)
+                  "INSERT OR REPLACE INTO merge_policies
+                   (repo_key, ref, allowed, protected, fetched) VALUES (?, ?, ?, ?, ?)"
+                  (list key ref (code-review-azdo-db--print allowed)
+                        (if protected 1 0) (code-review-azdo-db--now))))
+
 ;;;; Last loads of PRs
 
 (defun code-review-azdo-db-put-load (key pr-id data diff)

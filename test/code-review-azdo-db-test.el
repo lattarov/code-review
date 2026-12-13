@@ -46,7 +46,13 @@
         (sqlite-close db))
       (expect (code-review-azdo-db-repo-dir "o/p/r") :to-equal "/src/r/")
       (expect (caar (sqlite-select (code-review-azdo-db) "PRAGMA user_version"))
-              :to-equal code-review-azdo-db-version)))
+              :to-equal code-review-azdo-db-version)
+      (code-review-azdo-db-put-merge-policy "o/p/r" "refs/heads/main" '("squash") t)
+      (let ((cached (code-review-azdo-db-merge-policy "o/p/r" "refs/heads/main")))
+        (expect (plist-get cached :allowed) :to-equal '("squash"))
+        (expect (plist-get cached :protected) :to-be t)
+        (expect (plist-get cached :fetched) :to-be-truthy))
+      (expect (code-review-azdo-db-merge-policy "o/p/r" "refs/heads/dev") :to-be nil)))
 
   (it "keeps data across closing and reopening the file"
     (code-review-azdo-db-test--with-db

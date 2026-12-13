@@ -73,6 +73,11 @@ changed.  \\[code-review-reload] always fetches before drawing.  See
 `code-review-azdo-db-keep-loads'."
   :type 'boolean)
 
+(defcustom code-review-azdo-merge-policy-max-age (* 24 60 60)
+  "Seconds before the cached merge policies of a branch are refetched.
+They tell which merge types completing a PR may use."
+  :type 'natnum)
+
 (defcustom code-review-azdo-people-max-age (* 24 60 60)
   "Seconds before the cached members of a project's teams are refetched.
 They are used to complete @mentions and reviewers."
@@ -295,6 +300,119 @@ used for other ids.  Unknown mentions are kept as they are."
       (when-let* ((id (alist-get 'id i)) (name (alist-get 'displayName i)))
         (puthash (downcase id) name table)))
     table))
+
+;;; Merge policies
+
+(defconst code-review-azdo-merge-strategies
+  '(("noFastForward" . "merge commit")
+    ("squash" . "squash")
+    ("rebase" . "rebase and fast-forward")
+    ("rebaseMerge" . "semi-linear merge"))
+  "Merge strategies of Azure DevOps, with their names in the web UI.")
+
+(defconst code-review-azdo--merge-type-policy "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab"
+  "Policy type id of \"Limit merge types\" (Require a merge strategy).")
+
+(defun code-review-azdo--policy-strategies (settings)
+  "Merge strategies allowed by the merge-type policy SETTINGS."
+  (let ((allowed (cl-loop for (key . strategy) in '((allowNoFastForward . "noFastForward")
+                                                    (allowSquash . "squash")
+                                                    (allowRebase . "rebase")
+                                                    (allowRebaseMerge . "rebaseMerge"))
+                          when (eq (alist-get key settings) t) collect strategy)))
+    (cond (allowed allowed)
+          ;; the older form of the policy: squash or not
+          ((eq (alist-get 'useSquashMerge settings) t) '("squash"))
+          (t '("noFastForward")))))
+
+(defun code-review-azdo--branch-policy (configurations)
+  "Return (ALLOWED . PROTECTED) for a branch's policy CONFIGURATIONS.
+ALLOWED are the merge strategies all its merge-type policies allow,
+every strategy when it has none.  PROTECTED is non-nil when the
+branch has any enabled branch policy.  Repository-wide push policies
+\=(file size, reserved names...), whose scopes name no branch, do not
+count: they apply to every branch."
+  (let* ((enabled (seq-filter (lambda (c)
+                                (and (eq (alist-get 'isEnabled c) t)
+                                     (not (eq (alist-get 'isDeleted c) t))
+                                     (seq-some (lambda (scope) (alist-get 'refName scope))
+                                               (azdo-core-get c 'settings 'scope))))
+                              configurations))
+         (merge-types (seq-filter (lambda (c) (equal (azdo-core-get c 'type 'id)
+                                                     code-review-azdo--merge-type-policy))
+                                  enabled))
+         (allowed (mapcar #'car code-review-azdo-merge-strategies)))
+    (dolist (c merge-types)
+      (setq allowed (seq-intersection allowed (code-review-azdo--policy-strategies
+                                               (alist-get 'settings c)))))
+    (cons allowed (and enabled t))))
+
+(defun code-review-azdo--fetch-branch-policy (pr ref &optional then)
+  "Fetch the policies of branch REF of PR's repository into the cache.
+Call THEN with the cached plist, or nil on failure."
+  (let ((key (code-review-azdo--pr-key pr))
+        (repo-id (azdo-core-get (oref pr raw-infos) 'azdo 'repository-id)))
+    (if (not (and (stringp repo-id) (not (string-empty-p repo-id))))
+        (progn
+          (message "Azure DevOps: could not fetch the policies of %s: repository id not loaded yet" ref)
+          (when then (funcall then nil)))
+      (azdo-core-request
+       "GET" (code-review-azdo--org pr)
+       (format "%s/_apis/git/policy/configurations"
+               (azdo-core-hex (code-review-azdo--project pr)))
+       :query `(("repositoryId" . ,repo-id) ("refName" . ,ref))
+       :then (lambda (data)
+               (pcase-let ((`(,allowed . ,protected)
+                            (code-review-azdo--branch-policy (alist-get 'value data))))
+		 (code-review-azdo--cache-safely
+                  (code-review-azdo-db-put-merge-policy key ref allowed protected))
+		 (when then
+                   (funcall then (list :allowed allowed :protected protected)))))
+       :else (lambda (msg)
+               (message "Azure DevOps: could not fetch the policies of %s: %s" ref msg)
+               (when then (funcall then nil)))))))
+
+(defun code-review-azdo--cached-branch-policy (pr ref)
+  "Fresh cached policy plist of branch REF of PR, or nil."
+  (when-let* ((cached (code-review-azdo--cache-safely
+                        (code-review-azdo-db-merge-policy (code-review-azdo--pr-key pr) ref))))
+    (when (<= (- (truncate (float-time)) (plist-get cached :fetched))
+              code-review-azdo-merge-policy-max-age)
+      cached)))
+
+(defun code-review-azdo--refresh-merge-policy (pr)
+  "Refresh the cached policies of PR's target and source branches if stale."
+  (let ((infos (oref pr raw-infos)))
+    (dolist (ref (list (azdo-core-get infos 'azdo 'target-ref)
+                       (azdo-core-get infos 'azdo 'source-ref)))
+      (when (and ref (not (code-review-azdo--cached-branch-policy pr ref)))
+        (code-review-azdo--fetch-branch-policy pr ref)))))
+
+(defun code-review-azdo-merge-policy (pr &optional force)
+  "Return (ALLOWED . SOURCE-PROTECTED) for completing PR.
+ALLOWED are the strategies the target branch allows, without rebase
+and semi-linear merges when the source branch has policies: Azure
+DevOps does not rewrite a protected branch.  Uses the cache unless
+FORCE or stale; otherwise fetches synchronously."
+  (let* ((infos (oref pr raw-infos))
+         (policy-of
+          (lambda (ref)
+            (or (null ref)            ; unknown branch: no restriction known
+                (and (not force) (code-review-azdo--cached-branch-policy pr ref))
+                (let (done result)
+                  (code-review-azdo--fetch-branch-policy
+                   pr ref (lambda (p) (setq result p done t)))
+                  (azdo-core-wait (lambda () done) "Branch policy request")
+                  result))))
+         (target (funcall policy-of (azdo-core-get infos 'azdo 'target-ref)))
+         (source (funcall policy-of (azdo-core-get infos 'azdo 'source-ref)))
+         (protected (plist-get source :protected))
+         (allowed (or (plist-get target :allowed)
+                      (mapcar #'car code-review-azdo-merge-strategies))))
+    (cons (if protected
+              (seq-remove (lambda (s) (member s '("rebase" "rebaseMerge"))) allowed)
+            allowed)
+          protected)))
 
 ;;; Markdown
 
@@ -745,6 +863,15 @@ with activity since then."
             (is-draft . ,(alist-get 'isDraft pr))
             (reviewer-ids . ,(delq nil (mapcar (lambda (r) (alist-get 'id r))
                                                (alist-get 'reviewers pr))))
+            (auto-complete . ,(when-let* ((by (alist-get 'autoCompleteSetBy pr)))
+                                `((name . ,(alist-get 'displayName by))
+                                  (id . ,(alist-get 'id by)))))
+            (completion-options . ,(alist-get 'completionOptions pr))
+            (merge-failure . ,(alist-get 'mergeFailureMessage pr))
+            (closed-by . ,(azdo-core-get pr 'closedBy 'displayName))
+            (merge-commit . ,(azdo-core-get pr 'lastMergeCommit 'commitId))
+            (target-ref . ,(alist-get 'targetRefName pr))
+            (source-ref . ,(alist-get 'sourceRefName pr))
             (target-commit . ,(azdo-core-get pr 'lastMergeTargetCommit 'commitId))
             (me-id . ,(alist-get 'id me))
             (me-name . ,(alist-get 'providerDisplayName me))
@@ -915,6 +1042,10 @@ Return nil, after saying why, when the load cannot be drawn."
                                           (code-review-azdo--identities data))
       (code-review-azdo--refresh-people pr))))
 
+(defun code-review-azdo--after-load (pr)
+  "Background work once PR's infos are stored."
+  (code-review-azdo--refresh-merge-policy pr))
+
 (defun code-review-azdo--pr-key (pr)
   "Cache key of the repository of PR."
   (code-review-azdo--repo-key (code-review-azdo--org pr) (code-review-azdo--project pr)
@@ -953,6 +1084,7 @@ Tells nothing when MSG says something."
   (unless code-review-azdo--drawing-load
     (code-review-azdo--cache-safely (code-review-azdo--store-load obj res)))
   (let ((pr (code-review-db-get-pullreq)))
+    (code-review-azdo--cache-safely (code-review-azdo--after-load pr))
     (when (eq code-review-azdo-mark-threads-read 'on-open)
       (code-review-azdo--mark-seen pr))
     (let ((new (azdo-core-get (oref pr raw-infos) 'azdo 'new-threads)))
@@ -1010,6 +1142,48 @@ Tells nothing when MSG says something."
                                 'keymap code-review-commit-check-detail-section-map)))
       (insert ?\n))))
 
+(defun code-review-azdo--strategy-names (strategies)
+  "Web UI names of STRATEGIES, comma separated."
+  (mapconcat (lambda (s) (or (cdr (assoc s code-review-azdo-merge-strategies)) s))
+             strategies ", "))
+
+(defun code-review-azdo--options-summary (options)
+  "Short description of completion OPTIONS."
+  (string-join
+   (delq nil (list (when-let* ((s (alist-get 'mergeStrategy options)))
+                     (code-review-azdo--strategy-names (list s)))
+                   (when (eq (alist-get 'deleteSourceBranch options) t) "delete source branch")
+                   (when (eq (alist-get 'transitionWorkItems options) t) "complete work items")))
+   ", "))
+
+(defun code-review-azdo--insert-completion-lines (pr azdo indent)
+  "Insert the draft, auto-complete, merge type and completion lines of PR.
+AZDO is its azdo infos; INDENT prefixes each line."
+  (cl-flet ((line (label text &optional face)
+              (insert indent (propertize label 'font-lock-face 'code-review-checker-name-face)
+                      (if face (propertize text 'font-lock-face face) text) "\n")))
+    (when (alist-get 'is-draft azdo)
+      (line "Draft: " "yes, publish it to complete" 'warning))
+    (when-let* ((by (alist-get 'auto-complete azdo)))
+      (let ((options (code-review-azdo--options-summary (alist-get 'completion-options azdo))))
+        (line "Auto-complete: " (format "set by %s%s" (alist-get 'name by)
+                                        (if (string-empty-p options) "" (format " (%s)" options)))
+              'success)))
+    (when-let* ((failure (alist-get 'merge-failure azdo)))
+      (line "Merge failed: " failure 'error))
+    (when (equal (alist-get 'status azdo) "completed")
+      (line "Completed: " (format "by %s%s" (or (alist-get 'closed-by azdo) "?")
+                                  (if-let* ((c (alist-get 'merge-commit azdo)))
+                                      (format ", merge commit %s" (substring c 0 (min 8 (length c))))
+                                    ""))))
+    (when-let* (((equal (alist-get 'status azdo) "active"))
+                (ref (alist-get 'target-ref azdo))
+                (cached (code-review-azdo--cache-safely
+                          (code-review-azdo-db-merge-policy (code-review-azdo--pr-key pr) ref)))
+                (allowed (plist-get cached :allowed))
+                ((< (length allowed) (length code-review-azdo-merge-strategies))))
+      (line "Merge types: " (code-review-azdo--strategy-names allowed)))))
+
 (defun code-review-azdo-section-insert-status ()
   "Insert the Azure DevOps status: last update, merge status and CI."
   (when-let* ((pr (code-review-db-get-pullreq))
@@ -1041,6 +1215,7 @@ Tells nothing when MSG says something."
                 (propertize "Merge status: " 'font-lock-face 'code-review-checker-name-face)
                 (code-review-azdo--status-keyword (alist-get 'merge-status azdo))
                 "\n")
+        (code-review-azdo--insert-completion-lines pr azdo indent)
         (let ((policies (alist-get 'policies azdo))
               (statuses (alist-get 'statuses azdo)))
           (if (not (or policies statuses))

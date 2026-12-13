@@ -296,6 +296,7 @@
   (before-each
     (spy-on 'code-review--trigger-hooks)
     (spy-on 'code-review-azdo--refresh-people)
+    (spy-on 'code-review-azdo--refresh-merge-policy)
     (spy-on 'code-review-azdo-local-repo :and-return-value "/tmp/")
     (spy-on 'code-review-diff-deferred :and-call-fake (lambda (_) (deferred:succeed diff)))
     (spy-on 'code-review-infos-deferred
