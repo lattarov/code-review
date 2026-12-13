@@ -1579,7 +1579,11 @@ Please Report this Bug" path-name))
 
         ;;; --- end -- code-review specific code.
           (oset section end (point))
-          (oset section washer 'magit-diff-paint-hunk)
+          ;; Current magit paints hunks when inserting them and has no
+          ;; `magit-diff-paint-hunk' anymore; a washer naming it broke
+          ;; showing a hidden file section again.
+          (when (fboundp 'magit-diff-paint-hunk)
+            (oset section washer 'magit-diff-paint-hunk))
           (oset section combined combined)
           (if combined
               (oset section from-ranges (butlast ranges))

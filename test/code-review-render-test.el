@@ -20,7 +20,13 @@
                  (lambda () (prog1 (funcall curr-path) (string-match "." "x")))))
         (with-current-buffer (code-review-test-render)
           (expect (code-review-render-test--text)
-                  :to-match "^@@ -1,3 \\+1,3 @@ int main$"))))))
+                  :to-match "^@@ -1,3 \\+1,3 @@ int main$")))))
+  (it "shows a hidden file again"
+    (with-current-buffer (code-review-test-render)
+      (let ((file (code-review-test-section 'file)))
+        (magit-section-hide file)
+        (magit-section-show file)
+        (expect (oref file hidden) :to-be nil)))))
 
 (provide 'code-review-render-test)
 ;;; code-review-render-test.el ends here
