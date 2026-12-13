@@ -518,15 +518,6 @@ Optionally sets FALLBACK? to get minimal query."
 
 ;;; Core methods not implemented yet.
 
-(defun code-review-gitlab-not-supported-message ()
-  "Default warning message."
-  (message "Not supported in Gitlab yet.")
-  nil)
-
-(cl-defmethod code-review-get-assignable-users ((_gitlab code-review-gitlab-repo))
-  "Get a list of assignable users for current PR at GITLAB."
-(code-review-gitlab-not-supported-message))
-
 (cl-defmethod code-review-get-labels ((gitlab code-review-gitlab-repo))
   "Get labels for your pr at GITLAB."
   (let ((res (glab-get (format "/v4/projects/%s/labels"
@@ -556,22 +547,6 @@ Optionally sets FALLBACK? to get minimal query."
               :payload `((labels .,labels-str))
               :callback (lambda (&rest _) (funcall callback)))))
 
-(cl-defmethod code-review-get-assignees ((_gitlab code-review-gitlab-repo))
-  "Get assignees for your pr at GITLAB."
-  (code-review-gitlab-not-supported-message))
-
-(cl-defmethod code-review-send-assignee ((_gitlab code-review-gitlab-repo) _callback)
-  "Set yourself as assignee in GITLAB and call CALLBACK."
-  (code-review-gitlab-not-supported-message))
-
-(cl-defmethod code-review-get-milestones ((_gitlab code-review-gitlab-repo))
-  "Get milestones for your pr at GITLAB."
-  (code-review-gitlab-not-supported-message))
-
-(cl-defmethod code-review-send-milestone ((_gitlab code-review-gitlab-repo) _callback)
-  "Set milestone for your pr in GITLAB and call CALLBACK."
-  (code-review-gitlab-not-supported-message))
-
 (cl-defmethod code-review-send-title ((gitlab code-review-gitlab-repo) callback)
   "Set title for your pr in GITLAB and call CALLBACK."
   (glab-put (format "/v4/projects/%s/merge_requests/%s"
@@ -582,18 +557,6 @@ Optionally sets FALLBACK? to get minimal query."
             :host code-review-gitlab-host
             :payload `((title .,(oref gitlab title)))
             :callback (lambda (&rest _) (funcall callback))))
-
-(cl-defmethod code-review-send-description ((_gitlab code-review-gitlab-repo) _callback)
-  "Set description for your pr in GITLAB and call CALLBACK."
-  (code-review-gitlab-not-supported-message))
-
-(cl-defmethod code-review-merge ((_gitlab code-review-gitlab-repo) _strategy)
-  "Merge a pr in GITLAB using STRATEGY."
-  (code-review-gitlab-not-supported-message))
-
-(cl-defmethod code-review-send-reaction ((_gitlab code-review-gitlab-repo))
-  "Set reaction for your pr in GITLAB."
-  (code-review-gitlab-not-supported-message))
 
 (cl-defmethod code-review-binary-file-url ((gitlab code-review-gitlab-repo) filename &optional blob?)
   "Make the GITLAB url for the FILENAME.

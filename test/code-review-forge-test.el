@@ -221,12 +221,25 @@
                               (lambda () (code-review-get-milestones pr))
                               (lambda () (code-review-send-milestone pr #'ignore))
                               (lambda () (code-review-send-description pr #'ignore))
+                              (lambda () (code-review-send-reaction pr "comment" 1 "HEART"))
                               (lambda () (code-review-merge pr "merge"))))
             (let (value)
               (expect (code-review-forge-test--messages
                        (lambda () (setq value (funcall call))))
                       :to-equal (list (format "Not supported in %s yet." name)))
-              (expect value :to-be nil))))))))
+              (expect value :to-be nil)))))))
+  (it "say so and return nil for what Bitbucket cannot do at all"
+    (let ((pr (code-review-forge-test--pr 'bitbucket)))
+      (dolist (call (list (lambda () (code-review-get-labels pr))
+                          (lambda () (code-review-send-labels pr #'ignore))
+                          (lambda () (code-review-send-title pr #'ignore))
+                          (lambda () (code-review-new-issue-comment pr "body" #'ignore))
+                          (lambda () (code-review-new-code-comment pr nil #'ignore))))
+        (let (value)
+          (expect (code-review-forge-test--messages
+                   (lambda () (setq value (funcall call))))
+                  :to-equal '("Not supported in Bitbucket yet."))
+          (expect value :to-be nil))))))
 
 ;;; Building the buffer
 

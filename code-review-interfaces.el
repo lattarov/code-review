@@ -128,5 +128,37 @@ comments) and `promote-comment-to-issue'.")
 (cl-defgeneric code-review-new-code-comment (obj local-comment callback)
   "Create a new diff comment for OBJ given a LOCAL-COMMENT and call CALLBACK.")
 
+(defun code-review--not-supported (obj)
+  "Tell that the forge of OBJ does not support the command and return nil."
+  (message "Not supported in %s yet." (code-review-forge-name obj))
+  nil)
+
+(defmacro code-review--define-not-supported (&rest generics)
+  "Define a default method for each of GENERICS saying it is not supported.
+Forges implement the ones they support."
+  (declare (indent 0))
+  `(progn
+     ,@(mapcar
+        (lambda (generic)
+          `(cl-defmethod ,generic (obj &rest _)
+             ,(format "Default: tell that the forge of OBJ cannot `%s'." generic)
+             (code-review--not-supported obj)))
+        generics)))
+
+(code-review--define-not-supported
+  code-review-get-labels
+  code-review-send-labels
+  code-review-get-assignees
+  code-review-send-assignee
+  code-review-get-milestones
+  code-review-send-milestone
+  code-review-send-title
+  code-review-send-description
+  code-review-merge
+  code-review-send-reaction
+  code-review-get-assignable-users
+  code-review-new-issue-comment
+  code-review-new-code-comment)
+
 (provide 'code-review-interfaces)
 ;;; code-review-interfaces.el ends here
