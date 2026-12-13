@@ -8,12 +8,19 @@ on:
 jobs:
   test_suite:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        emacs_version:
+          - '29.4'
+          - '30.2'
+          - '31.1'
     steps:
       - uses: actions/checkout@v1
       - uses: actions/setup-python@v2
       - uses: purcell/setup-emacs@master
         with:
-          version: '27.1'
+          version: ${{ matrix.emacs_version }}
       - uses: conao3/setup-cask@master
 
       - name: Run Tests
@@ -25,8 +32,8 @@ jobs:
       fail-fast: false
       matrix:
         emacs_version:
-          - 26.1
-          - 27.1
+          - 29.4
+          - 31.1
         ignore_warnings:
           - false
         include:
