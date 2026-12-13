@@ -116,5 +116,37 @@
       ;; a failed post must not turn the next comment into a single one
       (expect code-review-comment-single-comment? :to-be nil))))
 
+(describe "A post that fails"
+  (after-each (delete-other-windows) (code-review-comment-reset-global-vars))
+  (it "leaves a diff comment sent at once in the review"
+    (code-review-test-render)
+    (spy-on 'code-review-new-code-comment)
+    (spy-on 'code-review--build-buffer)
+    (code-review-comment-handler-commit
+     (code-review-local-comment-section
+      :author "me" :state "LOCAL COMMENT" :path "src/a.c" :position 3
+      :line-type "ADDED" :msg "too loud" :send? t)
+     code-review-comment-buffer-msg)
+    (cl-flet ((pending ()
+                (seq-filter (lambda (c)
+                              (equal "too loud" (a-get (car (a-get-in c '(comments nodes)))
+                                                       'bodyText)))
+                            (code-review-db--pullreq-raw-comments))))
+      (expect (length (pending)) :to-be 1)
+      ;; it succeeded after all
+      (funcall (nth 2 (spy-calls-args-for 'code-review-new-code-comment 0)))
+      (expect (pending) :to-be nil)))
+  (it "leaves a new title in the kill ring"
+    (let ((kill-ring nil))
+      (code-review-test-render)
+      (spy-on 'code-review-send-title)
+      (code-review-set-title)
+      (with-current-buffer code-review-comment-buffer-name
+        (erase-buffer)
+        (insert "A better title")
+        (code-review-comment-commit))
+      (expect 'code-review-send-title :to-have-been-called)
+      (expect (car kill-ring) :to-equal "A better title"))))
+
 (provide 'code-review-comment-test)
 ;;; code-review-comment-test.el ends here

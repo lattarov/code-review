@@ -289,9 +289,10 @@ Inform if a SUGGESTION-CODE? is being proposed."
          (clean-msg (code-review-utils--comment-clean-msg
                      (oref obj msg)
                      default-buff-msg))
+         (internal-id (uuidgen-4))
          (raw-comment `((author (login . ,(oref obj author)))
                         (state . ,(oref obj state))
-                        (comments (nodes ((internal-id . ,(uuidgen-4))
+                        (comments (nodes ((internal-id . ,internal-id)
                                           (bodyText . ,clean-msg)
                                           (path . ,(oref obj path))
                                           (position . ,(oref obj position))
@@ -306,18 +307,19 @@ Inform if a SUGGESTION-CODE? is being proposed."
       ;;; delete old comment from raw
       (code-review-db-delete-raw-comment (oref obj internalId)))
 
-    (if (oref obj send?)
-        (progn
-          (oset obj msg clean-msg)
-          (code-review-new-code-comment
-           (code-review-db-get-pullreq)
-           obj
-           (lambda (&rest _)
-             (let ((code-review-section-full-refresh? t))
-               (code-review--build-buffer buff-name)))))
-      (progn
-        (code-review-db--pullreq-raw-comments-update raw-comment)
-        (code-review--build-buffer buff-name)))))
+    ;; Saved as pending first, even when sent at once: if the post
+    ;; fails, the comment stays in the review instead of being lost.
+    (code-review-db--pullreq-raw-comments-update raw-comment)
+    (code-review--build-buffer buff-name)
+    (when (oref obj send?)
+      (oset obj msg clean-msg)
+      (code-review-new-code-comment
+       (code-review-db-get-pullreq)
+       obj
+       (lambda (&rest _)
+         (code-review-db-delete-raw-comment internal-id)
+         (let ((code-review-section-full-refresh? t))
+           (code-review--build-buffer buff-name)))))))
 
 (cl-defmethod code-review-comment-handler-commit ((obj code-review-comment-promote-to-issue) _default-buff-msg)
   "Commit the promotion of comment OBJ to new issue and clean the DEFAULT-BUFF-MSG from the text if any."
@@ -355,6 +357,10 @@ Inform if a SUGGESTION-CODE? is being proposed."
                               (save-excursion
                                 (buffer-substring-no-properties (point-min) (point-max))))))
              (pr (code-review-db-get-pullreq)))
+
+        ;; once the editor is closed, a failed update would lose the text
+        (when (or code-review-comment-description? code-review-comment-title?)
+          (kill-new comment-text))
 
         (kill-buffer (current-buffer))
         (if (= 1 (length (window-list (window-frame (selected-window)))))
