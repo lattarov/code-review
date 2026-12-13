@@ -179,6 +179,117 @@ With a prefix argument, compare the base with the WORKTREE file."
 (code-review--define-jump conversation code-review-comment-header-section "Conversation")
 (code-review--define-jump files code-review-files-report-section "Files changed")
 
+;;; Folding
+
+(defun code-review--file-sections (section)
+  "File sections under SECTION, not looking inside them."
+  (if (eq (oref section type) 'file)
+      (list section)
+    (mapcan #'code-review--file-sections (oref section children))))
+
+(defun code-review--fold-units ()
+  "Sections folded by `code-review-fold-close-all', in buffer order.
+The sections above the diff (Status, Commits, Description...) and each
+changed file."
+  (mapcan (lambda (top)
+            (if (eq (oref top type) 'code-review-files-report-section)
+                (code-review--file-sections top)
+              (seq-filter #'magit-section-content-p
+                          (if (eq (oref top type) 'code-review)
+                              (oref top children)
+                            (list top)))))
+          (and magit-root-section (oref magit-root-section children))))
+
+(defun code-review-fold-close-all ()
+  "Fold every section to its heading, leaving an outline of the review.
+Each changed file shows as one line.  Like vim's zM."
+  (interactive)
+  (let ((units (code-review--fold-units))
+        (here (magit-current-section)))
+    (dolist (s units) (magit-section-hide s))
+    (while (and here (not (memq here units)))
+      (setq here (oref here parent)))
+    (when here
+      (goto-char (oref here start)))))
+
+(defun code-review-fold-open-all ()
+  "Unfold every section, diff hunks and comments included.  Like vim's zR."
+  (interactive)
+  (when magit-root-section
+    (cl-labels ((open (s)
+                  (when (magit-section-content-p s)
+                    (magit-section-show s))
+                  (mapc #'open (oref s children))))
+      (mapc #'open (oref magit-root-section children)))))
+
+;;; Imenu
+
+(defconst code-review--imenu-sections
+  '((code-review-commits-header-section . "Commits")
+    (code-review-description-section . "Description")
+    (code-review-feedback-section . "Your review feedback")
+    (code-review-comment-header-section . "Conversation")
+    (code-review-files-report-section . "Files changed"))
+  "Section types listed at the top of the imenu index, with their names.")
+
+(defun code-review--section-heading (section)
+  "Heading text of SECTION."
+  (string-trim
+   (buffer-substring-no-properties
+    (oref section start)
+    (max (oref section start)
+         (1- (or (oref section content) (oref section end)))))))
+
+(defun code-review--imenu-goto (_name position &rest _)
+  "Go to the section at POSITION, showing the sections that hide it.
+For `imenu-default-goto-function', as magit does in its own buffers."
+  (goto-char position)
+  (let ((section (magit-current-section)))
+    (while (and section (setq section (oref section parent)))
+      (when (oref section hidden)
+        (magit-section-show section)))))
+
+(defun code-review--imenu-index ()
+  "Imenu index of a review buffer: its sections, files and threads."
+  ;; nil while the buffer has no sections yet, as when
+  ;; `which-function-mode' indexes it as the mode starts
+  (when magit-root-section
+    (let (top files threads)
+      (magit-map-sections
+       (lambda (s)
+         (let ((type (oref s type))
+               ;; a position: `sort' cannot compare numbers and markers
+               (start (let ((m (oref s start))) (if (markerp m) (marker-position m) m))))
+           (cond
+            ((assq type code-review--imenu-sections)
+             (let* ((name (cdr (assq type code-review--imenu-sections)))
+                    (entry (assoc name top)))
+               ;; the outermost one: some sections nest their own type
+               (if entry
+                   (setcdr entry (min (cdr entry) start))
+                 (push (cons name start) top))))
+            ((eq type 'file)
+             (push (cons (substring-no-properties (format "%s" (oref s value))) start) files))
+            ((eq type 'code-review-comment-thread-section)
+             (push (cons (code-review--section-heading s) start) threads))
+            ((eq type 'code-review-code-comment-section)
+             (let ((heading (code-review--section-heading s))
+                   (value (oref s value)))
+               (when (string-prefix-p "Reviewed by" heading)
+                 (push (cons (format "%s: %s"
+                                     (if (and (eieio-object-p value) (slot-exists-p value 'path)
+                                              (slot-boundp value 'path))
+                                         (oref value path)
+                                       "?")
+                                     (replace-regexp-in-string
+                                      "\\`Reviewed by \\| - [A-Z][a-z][a-z] [0-9].*\\'" "" heading))
+                             start)
+                       threads)))))))
+       magit-root-section)
+      (append (seq-sort-by #'cdr #'< top)
+              (when files `(("Files" ,@(seq-sort-by #'cdr #'< files))))
+              (when threads `(("Threads" ,@(seq-sort-by #'cdr #'< threads))))))))
+
 ;;;###autoload (autoload 'code-review-jump "code-review" nil t)
 (transient-define-prefix code-review-jump ()
   "In a review buffer, jump to a section, like `magit-status-jump'."
@@ -187,7 +298,9 @@ With a prefix argument, compare the base with the WORKTREE file."
     ("d" "Description" code-review-jump-to-description)
     ("f" "Your review feedback" code-review-jump-to-feedback)
     ("o" "Conversation" code-review-jump-to-conversation)
-    ("F" "Files changed" code-review-jump-to-files)]])
+    ("F" "Files changed" code-review-jump-to-files)]
+   [""
+    ("j" "Imenu" imenu)]])
 
 ;;;###autoload (autoload 'code-review-dispatch "code-review" nil t)
 (transient-define-prefix code-review-dispatch ()
@@ -207,7 +320,9 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
    ["Sections"
     ("TAB" "Toggle" magit-section-toggle)
     ("z o" "Open" magit-section-show)
-    ("z c" "Close" magit-section-hide)]
+    ("z c" "Close" magit-section-hide)
+    ("z m" "Close all" code-review-fold-close-all)
+    ("z R" "Open all" code-review-fold-open-all)]
    ["Buffer"
     ("G" "Reload" code-review-reload)
     ("q" "Quit" code-review-quit)
@@ -265,6 +380,20 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
     (define-key map [remap magit-refresh] 'code-review-reload)
     (define-key map [remap magit-refresh-all] 'code-review-reload)
     (define-key map [remap magit-jump-to-diffstat-or-diff] 'code-review-jump-to-files)
+    ;; magit's level commands would fold the untitled container holding
+    ;; everything above the diff
+    (define-key map [remap magit-section-show-level-1-all] 'code-review-fold-close-all)
+    (define-key map [remap magit-section-show-level-4-all] 'code-review-fold-open-all)
+    (define-key map [remap evil-close-folds] 'code-review-fold-close-all)
+    (define-key map [remap evil-open-folds] 'code-review-fold-open-all)
+    (define-key map [remap +fold/close-all] 'code-review-fold-close-all)
+    (define-key map [remap +fold/open-all] 'code-review-fold-open-all)
+    (define-key map [remap evil-close-fold] 'magit-section-hide)
+    (define-key map [remap evil-open-fold] 'magit-section-show)
+    (define-key map [remap evil-toggle-fold] 'magit-section-toggle)
+    (define-key map [remap +fold/close] 'magit-section-hide)
+    (define-key map [remap +fold/open] 'magit-section-show)
+    (define-key map [remap +fold/toggle] 'magit-section-toggle)
     (dolist (cmd '(magit-push magit-reset-quickly magit-reset magit-delete-thing
                    magit-file-untrack magit-revert-no-commit magit-revert
                    magit-submodule magit-subtree magit-git-command
@@ -286,7 +415,9 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
     map))
 
 (define-derived-mode code-review-mode magit-section-mode "Code Review"
-  "Code Review mode.")
+  "Code Review mode."
+  (setq-local imenu-create-index-function #'code-review--imenu-index
+              imenu-default-goto-function #'code-review--imenu-goto))
 
 (provide 'code-review)
 ;;; code-review.el ends here

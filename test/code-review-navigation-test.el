@@ -66,5 +66,60 @@
         (magit-insert-section (code-review-test-root) (insert "x\n")))
       (expect (code-review-jump-to-commits) :to-throw 'user-error '("No Commits section")))))
 
+(describe "Folding"
+  (before-each
+    (let ((code-review-new-buffer-window-strategy #'switch-to-buffer))
+      (code-review-test-render)))
+  (after-each (code-review-test-clean-up))
+  (it "closes everything to an outline and opens it all again"
+    (with-current-buffer code-review-buffer-name
+      (goto-char (point-min))
+      (re-search-forward "^\\+TWO")
+      (code-review-fold-close-all)
+      (let ((units (code-review--fold-units)))
+        (expect (mapcar (lambda (s) (oref s type)) units)
+                :to-contain 'code-review-description-section)
+        (expect (seq-count (lambda (s) (eq (oref s type) 'file)) units) :to-equal 2)
+        (expect (seq-every-p (lambda (s) (oref s hidden)) units) :to-be-truthy))
+      ;; point moved to the heading of the folded file it was in
+      (expect (code-review-navigation-test--line) :to-match "src/a.c")
+      (code-review-fold-open-all)
+      (let (hidden)
+        (magit-map-sections (lambda (s) (when (oref s hidden) (push s hidden))))
+        (expect hidden :to-be nil))))
+  (it "replaces magit's level commands, which would fold everything"
+    (with-current-buffer code-review-buffer-name
+      (expect (command-remapping 'magit-section-show-level-1-all) :to-be 'code-review-fold-close-all)
+      (expect (command-remapping 'magit-section-show-level-4-all) :to-be 'code-review-fold-open-all)
+      (expect (command-remapping 'evil-close-folds) :to-be 'code-review-fold-close-all)
+      (expect (command-remapping 'evil-open-folds) :to-be 'code-review-fold-open-all)
+      (expect (command-remapping 'evil-close-fold) :to-be 'magit-section-hide))))
+
+(describe "Imenu"
+  (before-each
+    (let ((code-review-new-buffer-window-strategy #'switch-to-buffer))
+      (code-review-test-render)))
+  (after-each (code-review-test-clean-up))
+  (it "lists sections, files and threads"
+    (with-current-buffer code-review-buffer-name
+      (expect imenu-create-index-function :to-be 'code-review--imenu-index)
+      (let ((index (code-review--imenu-index)))
+        (expect (mapcar #'car index)
+                :to-equal '("Commits" "Description" "Your review feedback" "Conversation"
+                            "Files changed" "Files" "Threads"))
+        (expect (mapcar #'car (cdr (assoc "Files" index))) :to-equal '("src/a.c" "README.md"))
+        (expect (caar (cdr (assoc "Threads" index))) :to-match "src/a.c: @bob - COMMENTED")
+        (goto-char (cdr (assoc "Description" index)))
+        (expect (code-review-navigation-test--line) :to-equal "Description"))))
+  (it "shows the thread it goes to inside a folded file"
+    (with-current-buffer code-review-buffer-name
+      (expect imenu-default-goto-function :to-be 'code-review--imenu-goto)
+      (let ((thread (cdar (cdr (assoc "Threads" (code-review--imenu-index)))))
+            (file (code-review-test-section 'file)))
+        (magit-section-hide file)
+        (code-review--imenu-goto "thread" thread)
+        (expect (point) :to-equal thread)
+        (expect (oref file hidden) :to-be nil)))))
+
 (provide 'code-review-navigation-test)
 ;;; code-review-navigation-test.el ends here
