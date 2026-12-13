@@ -153,5 +153,58 @@
       (code-review-comment-add-or-edit)
       (expect code-review-comment--pending-context :to-be nil))))
 
+(describe "With code-review-comment-send-immediately"
+  :var (sent)
+  (before-each
+    (setq sent nil)
+    (delete-other-windows)
+    (let ((code-review-new-buffer-window-strategy #'switch-to-buffer))
+      (code-review-test-render))
+    (spy-on 'code-review-utils--git-get-user :and-return-value "me")
+    (spy-on 'code-review-new-code-comment
+            :and-call-fake (lambda (_pr obj _cb) (setq sent obj)))
+    (spy-on 'code-review-send-replies
+            :and-call-fake (lambda (obj _cb) (setq sent obj)))
+    (spy-on 'code-review-db--pullreq-raw-comments-update)
+    (spy-on 'code-review-db-delete-raw-comment)
+    (spy-on 'code-review--build-buffer))
+  (after-each
+    (code-review-comment-reset-global-vars)
+    (code-review-test-clean-up))
+
+  (cl-flet ((comment-at (regexp text &optional later)
+              ;; Comment the line matching REGEXP; return the key hints.
+              (let ((code-review-comment-send-immediately (not later)))
+                (with-current-buffer code-review-buffer-name
+                  (code-review-editor-test--goto regexp)
+                  (code-review-comment-add-or-edit))
+                (set-buffer (window-buffer (selected-window)))
+                (prog1 (eval (cadr header-line-format) t)
+                  (erase-buffer)
+                  (insert text)
+                  (code-review-comment-commit)))))
+    (it "posts a diff comment on C-c C-c"
+      (expect (comment-at "^\\+TWO" "now please") :to-match "C-c C-c post the comment now")
+      (expect 'code-review-new-code-comment :to-have-been-called)
+      (expect (oref sent msg) :to-equal "now please")
+      (expect (oref sent path) :to-equal "src/a.c")
+      (expect (oref sent line-type) :to-equal "ADDED"))
+    (it "posts a reply on C-c C-c, pending until it is posted"
+      (expect (comment-at "Reviewed by @bob" "agreed") :to-match "post the comment now")
+      (expect 'code-review-send-replies :to-have-been-called)
+      (expect 'code-review-db--pullreq-raw-comments-update :to-have-been-called)
+      (expect 'code-review-db-delete-raw-comment :not :to-have-been-called)
+      (expect (code-review-submit-github-replies-p sent) :to-be-truthy)
+      (let ((reply (car (oref sent replies))))
+        (expect (oref reply reply-to-id) :to-equal 9)
+        (expect (oref reply body) :to-equal "agreed")
+        (funcall (nth 1 (spy-calls-args-for 'code-review-send-replies 0)))
+        (expect 'code-review-db-delete-raw-comment
+                :to-have-been-called-with (oref reply internal-id))))
+    (it "keeps comments local when off"
+      (expect (comment-at "^\\+TWO" "later" t) :to-match "add the comment to your review")
+      (expect 'code-review-new-code-comment :not :to-have-been-called)
+      (expect 'code-review-db--pullreq-raw-comments-update :to-have-been-called))))
+
 (provide 'code-review-editor-test)
 ;;; code-review-editor-test.el ends here

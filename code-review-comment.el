@@ -101,6 +101,9 @@ For internal usage only.")
   "Are you writing a code suggestion?.
 For internal usage only.")
 
+(declare-function code-review--replies-object "code-review-actions" (pr))
+(declare-function code-review-submit-reply "code-review-actions" (&rest slots))
+
 ;; remove free variable warnings
 (defvar code-review-comment-buffer-name)
 (defvar code-review-commit-buffer-name)
@@ -125,6 +128,12 @@ For internal usage only.")
 
 (defvar code-review-comment--window-config nil
   "Window configuration to restore when the edit buffer is closed.")
+
+(defcustom code-review-comment-send-immediately nil
+  "Non-nil means committing a diff comment or a reply posts it at once.
+Otherwise it is kept locally and sent with the review."
+  :group 'code-review
+  :type 'boolean)
 
 (defcustom code-review-comment-context-lines '(8 . 3)
   "Diff lines shown above the edit buffer of a diff comment.
@@ -281,7 +290,12 @@ Never deletes a frame, so it is safe in an emacsclient frame."
         (code-review-comment-title? "update the PR title")
         (code-review-comment-feedback? "save your review feedback")
         (code-review-promote-comment-to-issue? "create the issue")
-        ((or code-review-comment-send? code-review-comment-single-comment?)
+        ((or code-review-comment-send? code-review-comment-single-comment?
+             (and (code-review-local-comment-section-p code-review-comment-uncommitted)
+                  (slot-boundp code-review-comment-uncommitted 'send?)
+                  (oref code-review-comment-uncommitted send?))
+             (and code-review-comment-send-immediately
+                  (code-review-reply-comment-section-p code-review-comment-uncommitted)))
          "post the comment now")
         (t "add the comment to your review (sent when you submit it)")))
 
@@ -406,7 +420,8 @@ Optionally define a MSG."
                                :path (a-get obj 'path)
                                :position diff-pos
                                :line-type line-type
-                               :send? code-review-comment-send?)))
+                               :send? (or code-review-comment-send?
+                                          code-review-comment-send-immediately))))
           (setq code-review-comment-uncommitted local-comment)
           (if code-review-comment-suggestion?
               (progn
@@ -443,9 +458,10 @@ Inform if a SUGGESTION-CODE? is being proposed."
          (clean-msg (code-review-utils--comment-clean-msg
                      (oref obj msg)
                      default-buff-msg))
+         (internal-id (uuidgen-4))
          (raw-comment `((author (login . ,(oref obj author)))
                         (state . ,(oref obj state))
-                        (comments (nodes ((internal-id . ,(uuidgen-4))
+                        (comments (nodes ((internal-id . ,internal-id)
                                           (bodyText . ,clean-msg)
                                           (path . ,(oref obj path))
                                           (position . ,reply-pos)
@@ -454,8 +470,23 @@ Inform if a SUGGESTION-CODE? is being proposed."
                                           (outdated)
                                           (local?)
                                           (reply? . t)))))))
+    ;; Saved as pending first, even when sent at once: if the post
+    ;; fails, the reply stays in the review instead of being lost.
     (code-review-db--pullreq-raw-comments-update raw-comment)
     (code-review--build-buffer)
+    (when code-review-comment-send-immediately
+      (let* ((pr (code-review-db-get-pullreq))
+             (replies (code-review--replies-object pr)))
+        (oset replies replies
+              (list (code-review-submit-reply :reply-to-id (oref obj id)
+                                              :body clean-msg
+                                              :internal-id internal-id)))
+        (code-review-send-replies
+         replies
+         (lambda (&rest _)
+           (code-review-db-delete-raw-comment internal-id)
+           (let ((code-review-section-full-refresh? t))
+             (code-review--build-buffer code-review-buffer-name nil "Reply posted"))))))
     (setq code-review-comment-uncommitted nil)))
 
 (cl-defmethod code-review-comment-handler-commit ((obj code-review-local-comment-section) default-buff-msg)
