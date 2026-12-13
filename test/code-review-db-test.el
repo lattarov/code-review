@@ -103,7 +103,14 @@
            (path (-first-item paths)))
       (dolist (p paths)
         (when (string-equal (oref p name) "github.el")
-          (expect (oref p head-pos) :to-equal 42))))))
+          (expect (oref p head-pos) :to-equal 42)))))
+  (it "writes only the paths that start or stop being the current one"
+    (dolist (n (number-sequence 1 10))
+      (code-review-db--curr-path-update (format "file-%d.el" n)))
+    (spy-on 'closql-insert :and-call-through)
+    (code-review-db--curr-path-update "file-3.el")
+    (expect (spy-calls-count 'closql-insert) :to-be 2)
+    (expect (code-review-db--curr-path-name) :to-equal "file-3.el")))
 
 (describe "comments"
   :var (code-review-database-file

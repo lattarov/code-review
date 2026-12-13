@@ -411,18 +411,25 @@
       (let* ((paths (oref buf paths))
              (curr-path-re-enabled? nil))
         (closql-with-transaction db
-          ;;; disable all previous ones and enable curr-path is already exists
-          (-map
-           (lambda (path)
-             (if (string-equal (oref path name) curr-path)
-                 (progn
-                   (oset path at-pos-p t)
-                   (closql-insert db path t)
-                   (setq curr-path-re-enabled? t))
-               (progn
-                 (oset path at-pos-p nil)
-                 (closql-insert db path t))))
-           paths)
+          ;;; disable the previous one and enable curr-path if it already exists
+          ;;; Only paths whose flag changes are written: rewriting every
+          ;;; path for each file made rendering quadratic (minutes for a
+          ;;; PR of 464 files).  Rewriting a path (insert or replace)
+          ;;; also deleted its comment rows through the foreign key; one
+          ;;; DELETE keeps that reset of the written comment counts.
+          (when paths
+            (emacsql db [:delete :from comment :where (in path $v1)]
+                     (vconcat (mapcar (lambda (path) (oref path id)) paths))))
+          (dolist (path paths)
+            (cond
+             ((string-equal (oref path name) curr-path)
+              (setq curr-path-re-enabled? t)
+              (unless (oref path at-pos-p)
+                (oset path at-pos-p t)
+                (closql-insert db path t)))
+             ((oref path at-pos-p)
+              (oset path at-pos-p nil)
+              (closql-insert db path t))))
           (when (not curr-path-re-enabled?)
             ;; save new one
             (closql-insert db (code-review-db-path
