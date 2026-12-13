@@ -1663,8 +1663,37 @@ If you want to display a minibuffer MSG in the end."
                 " <->"))
   (error "Unknown backend obj created.  Look at `code-review-log-file' and report the bug upstream"))
 
-(cl-defmethod code-review--internal-build ((_github code-review-github-repo) progress res &optional buff-name msg)
-  "Helper function to build process for GITHUB based on the fetched RES informing PROGRESS."
+(cl-defgeneric code-review--internal-diff (obj res)
+  "Return the raw diff to store for OBJ out of the fetched RES.")
+
+(cl-defgeneric code-review--internal-infos (obj res)
+  "Return the raw infos to store for OBJ out of the fetched RES.")
+
+(cl-defmethod code-review--internal-build ((obj code-review-db-pullreq) progress res &optional buff-name msg)
+  "Helper function to build process for OBJ based on the fetched RES informing PROGRESS.
+Each forge only says how to transform the diff and the infos in RES."
+  (let ((diff (code-review--internal-diff obj res))
+        (infos (code-review--internal-infos obj res)))
+    ;; 1. save raw diff data
+    (progress-reporter-update progress 3)
+    (code-review-db--pullreq-raw-diff-update diff)
+
+    ;; 1.1 save raw info data e.g. data from GraphQL API
+    (progress-reporter-update progress 4)
+    (code-review-db--pullreq-raw-infos-update infos)
+
+    ;; 1.2 trigger renders
+    (progress-reporter-update progress 5)
+    (code-review--trigger-hooks buff-name nil msg)
+    (progress-reporter-done progress)))
+
+(cl-defmethod code-review--internal-diff ((_github code-review-github-repo) res)
+  "Diff of the GITHUB PR in RES, without prefixes."
+  (code-review-utils--clean-diff-prefixes
+   (a-get (-first-item res) 'message)))
+
+(cl-defmethod code-review--internal-infos ((_github code-review-github-repo) res)
+  "Infos of the GITHUB PR in RES, from the fallback query if the complete one failed."
   (let* ((errors-complete-query (a-get (-second-item res) 'errors))
          (raw-infos-complete (a-get-in (-second-item res) (list 'data 'repository 'pullRequest)))
          (raw-infos-fallback (a-get-in (-third-item res) (list 'data 'repository 'pullRequest)))
@@ -1686,91 +1715,51 @@ If you want to display a minibuffer MSG in the end."
         (code-review-utils--log "code-review--internal-build"
                           (format "Data returned by GraphQL API: \n %s" (prin1-to-string res)))
         (error "Missing required data")))
+    raw-infos))
 
-    ;; 1. save raw diff data
-    (progress-reporter-update progress 3)
-    (code-review-db--pullreq-raw-diff-update
-     (code-review-utils--clean-diff-prefixes
-      (a-get (-first-item res) 'message)))
+(cl-defmethod code-review--internal-diff ((_gitlab code-review-gitlab-repo) res)
+  "Diff of the GITLAB PR in RES, in Github's format.
+Also compute the position line numbers to diff line numbers."
+  (prog1 (code-review-gitlab-fix-diff
+          (a-get (-first-item res) 'changes))
+    (code-review-gitlab-pos-line-number->diff-line-number
+     (a-get (-first-item res) 'changes))))
 
-    ;; 1.1 save raw info data e.g. data from GraphQL API
-    (progress-reporter-update progress 4)
-    (code-review-db--pullreq-raw-infos-update raw-infos)
-
-    ;; 1.2 trigger renders
-    (progress-reporter-update progress 5)
-    (code-review--trigger-hooks buff-name nil msg)
-    (progress-reporter-done progress)))
-
-(cl-defmethod code-review--internal-build ((_gitlab code-review-gitlab-repo) progress res &optional buff-name msg)
-  "Helper function to build process for GITLAB based on the fetched RES informing PROGRESS."
-
+(cl-defmethod code-review--internal-infos ((_gitlab code-review-gitlab-repo) res)
+  "Infos of the GITLAB PR in RES, in Github's format."
   (when-let (err (a-get (-second-item res) 'errors))
     (code-review-utils--log
      "code-review--internal-build"
      (format "Data returned by GraphQL API: \n%s" (prin1-to-string err))))
+  (code-review-gitlab-fix-infos
+   (a-get-in (-second-item res) (list 'data 'repository 'pullRequest))))
 
-  ;; 1. save raw diff data
-  (progress-reporter-update progress 3)
-  (code-review-db--pullreq-raw-diff-update
-   (code-review-gitlab-fix-diff
-    (a-get (-first-item res) 'changes)))
-
-  ;; 1.1. compute position line numbers to diff line numbers
-  (progress-reporter-update progress 4)
-  (code-review-gitlab-pos-line-number->diff-line-number
-   (a-get (-first-item res) 'changes))
-
-  ;; 1.2. save raw info data e.g. data from GraphQL API
-  (progress-reporter-update progress 5)
-  (code-review-db--pullreq-raw-infos-update
-   (code-review-gitlab-fix-infos
-    (a-get-in (-second-item res) (list 'data 'repository 'pullRequest))))
-
-  ;; 1.3. trigger renders
-  (progress-reporter-update progress 6)
-  (code-review--trigger-hooks buff-name nil msg)
-  (progress-reporter-done progress))
-
-(cl-defmethod code-review--internal-build ((_bitbucket code-review-bitbucket-repo) progress res &optional buff-name msg)
-  "Helper function to build process for BITBUCKET based on the fetched RES informing PROGRESS."
-  (prin1 (format "RESULT:%s\n" (-second-item res)))
-  (let* ((raw-infos (let-alist (-second-item res)
-                      `((title . ,.title)
-                        (author . ((login . ,.author.nickname)
-                                   (url . ,(format "https://%s/%s"
-                                                   code-review-bitbucket-base-url
-                                                   .author.nickname))))
-                        (number . ,.id)
-                        (state . ,.state)
-                        (bodyHTML . ,.rendered.description.html)
-                        (headRef (target (oid . ,.source.commit.hash)))
-                        (baseRefName . ,.destination.branch.name)
-                        (headRefName . ,.source.branch.name)
-                        (comments (nodes . ,.comments.nodes))
-                        (commits . ,.commits)
-                        (reviews (nodes . ,.reviews.nodes))))))
-
-    ;; 1. save raw diff data
-    (progress-reporter-update progress 3)
-    (code-review-db--pullreq-raw-diff-update
-     (code-review-utils--clean-diff-prefixes
-      (a-get (-first-item res) 'message)))
-
-    ;; 1.1. compute position line numbers to diff line numbers
-    (progress-reporter-update progress 4)
+(cl-defmethod code-review--internal-diff ((_bitbucket code-review-bitbucket-repo) res)
+  "Diff of the BITBUCKET PR in RES, without prefixes.
+Also compute the position line numbers to diff line numbers."
+  (prog1 (code-review-utils--clean-diff-prefixes
+          (a-get (-first-item res) 'message))
     (code-review-bitbucket-pos-line-number->diff-line-number
-     (a-get (-first-item res) 'message))
+     (a-get (-first-item res) 'message))))
 
-    ;; 1.2 save raw info data e.g. data from GraphQL API
-    (progress-reporter-update progress 4)
-    (code-review-db--pullreq-raw-infos-update
-     (code-review-bitbucket--fix-diff-comments raw-infos))
-
-    ;; 1.3 trigger renders
-    (progress-reporter-update progress 5)
-    (code-review--trigger-hooks buff-name nil msg)
-    (progress-reporter-done progress)))
+(cl-defmethod code-review--internal-infos ((_bitbucket code-review-bitbucket-repo) res)
+  "Infos of the BITBUCKET PR in RES, in Github's format."
+  (code-review-bitbucket--fix-diff-comments
+   (let-alist (-second-item res)
+     `((title . ,.title)
+       (author . ((login . ,.author.nickname)
+                  (url . ,(format "https://%s/%s"
+                                  code-review-bitbucket-base-url
+                                  .author.nickname))))
+       (number . ,.id)
+       (state . ,.state)
+       (bodyHTML . ,.rendered.description.html)
+       (headRef (target (oid . ,.source.commit.hash)))
+       (baseRefName . ,.destination.branch.name)
+       (headRefName . ,.source.branch.name)
+       (comments (nodes . ,.comments.nodes))
+       (commits . ,.commits)
+       (reviews (nodes . ,.reviews.nodes))))))
 
 (defcustom code-review-log-raw-request-responses nil
   "Log the Raw request responses from your VC provider."
