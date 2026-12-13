@@ -182,6 +182,10 @@ With a prefix argument, compare the base with the WORKTREE file."
     ;; Remaps also apply to keys bound by evil-collection's magit list.
     (define-key map [remap magit-ediff-dwim] 'code-review-ediff-dwim)
     (define-key map [remap magit-ediff] 'code-review-ediff-dwim)
+    (define-key map (kbd "q") 'code-review-quit)
+    ;; evil-collection binds q to magit's bury command in normal state
+    (define-key map [remap quit-window] 'code-review-quit)
+    (define-key map [remap magit-mode-bury-buffer] 'code-review-quit)
     ;; magit's visit commands only know the working tree here; visit the
     ;; reviewed revisions instead
     (define-key map [remap magit-diff-visit-file] 'code-review-visit-file)

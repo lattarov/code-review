@@ -70,9 +70,39 @@
 
 (defcustom code-review-new-buffer-window-strategy
   #'switch-to-buffer-other-window
-  "Function used after create a new Code Review buffer."
+  "Function used after create a new Code Review buffer.
+`code-review-display-buffer-full-frame' gives it the whole frame and
+restores the previous layout when you quit it."
   :group 'code-review
-  :type 'function)
+  :type '(choice (function-item switch-to-buffer-other-window)
+                 (function-item code-review-display-buffer-full-frame)
+                 function))
+
+(defvar-local code-review--window-config nil
+  "Window configuration from before this review buffer took the frame.")
+(put 'code-review--window-config 'permanent-local t)
+
+(defun code-review-display-buffer-full-frame (buffer-or-name)
+  "Show BUFFER-OR-NAME alone in the selected frame.
+The previous layout is restored by `code-review-quit'.  Uses
+`switch-to-buffer', so popup rules do not shrink the buffer."
+  (let ((config (unless (get-buffer-window buffer-or-name)
+                  (current-window-configuration))))
+    (when (window-minibuffer-p) (select-window (get-mru-window nil nil t)))
+    (switch-to-buffer buffer-or-name)
+    (delete-other-windows)
+    (when config
+      (with-current-buffer buffer-or-name
+        (setq code-review--window-config config)))))
+
+(defun code-review-quit ()
+  "Bury the review buffer, restoring the layout it replaced if any."
+  (interactive)
+  (let ((config code-review--window-config))
+    (setq code-review--window-config nil)
+    (if (and config (window-configuration-p config))
+        (progn (bury-buffer) (set-window-configuration config))
+      (quit-window))))
 
 (defun code-review--propertize-keyword (str)
   "Add property face to STR."
