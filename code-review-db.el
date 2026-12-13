@@ -635,6 +635,24 @@ free, or when FORCE-VACUUM (interactively, when anything was deleted)."
                (/ before 1048576.0) (/ (code-review-db--file-size) 1048576.0)))
     (length victims)))
 
+(defun code-review-db-delete-pr (owner repo number)
+  "Delete the stored copies of PR NUMBER of OWNER/REPO; return how many.
+Reviews saved as unfinished and the PR of an open review buffer are
+kept, as `code-review-db-prune' does."
+  (let* ((db (code-review-db))
+         (live (code-review-db--live-pullreq-ids))
+         (victims
+          (cl-loop for (id saved finished)
+                   in (emacsql db [:select [id saved finished] :from pullreq
+                                   :where (and (= owner $s1) (= repo $s2) (= number $s3))]
+                               owner repo number)
+                   unless (code-review-db--always-kept-p id saved finished live)
+                   collect id)))
+    (when victims
+      (closql-with-transaction db
+        (emacsql db [:delete :from pullreq :where (in id $v1)] (vconcat victims))))
+    (length victims)))
+
 (defun code-review-db--prune-safely ()
   "Run `code-review-db-prune', reporting errors instead of signaling them.
 Pruning must never break opening a PR."

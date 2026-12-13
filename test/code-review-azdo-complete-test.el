@@ -210,6 +210,19 @@ evaluations, `completed' turns true once a completion PATCH was sent."
               :to-equal '("fetch" "--prune" "origin"))
       (expect (car (spy-calls-args-for 'code-review-azdo--reload 0))
               :to-match "PR #42 merged into main (abcdef01)")))
+
+  (it "cleans up after the completed PR"
+    (code-review-azdo-complete-test--with-pr
+      (spy-on 'y-or-n-p :and-return-value t)
+      (spy-on 'code-review-azdo-complete--fetch-prune)
+      (spy-on 'code-review-azdo-cleanup-pr)
+      (code-review-azdo-complete-now '("--strategy=squash"))
+      (expect (code-review-azdo-test--wait (lambda () (spy-calls-any 'code-review-azdo--reload))))
+      (expect 'code-review-azdo-cleanup-pr :to-have-been-called-times 1)
+      (let ((args (spy-calls-args-for 'code-review-azdo-cleanup-pr 0)))
+        (expect (seq-take args 3) :to-equal '("myorg" "My Project" "my repo"))
+        (expect (alist-get 'status (nth 3 args)) :to-equal "completed"))))
+
   (it "sends nothing when the confirmation is declined"
     (code-review-azdo-complete-test--with-pr
       (spy-on 'y-or-n-p :and-return-value nil)

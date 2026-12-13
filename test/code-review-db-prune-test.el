@@ -86,6 +86,23 @@
       (expect (code-review-db-prune) :to-be-greater-than 0)
       (expect (caar (emacsql (code-review-db) [:pragma freelist-count])) :to-equal 0)))
 
+  (it "deletes the copies of one PR, sparing unfinished reviews and open buffers"
+    (let* ((saved (code-review-db-prune-test--open owner 1 :saved t))
+           (shown (code-review-db-prune-test--open owner 1))
+           (stale (code-review-db-prune-test--open owner 1))
+           (other (code-review-db-prune-test--open owner 2)))
+      (setq-default code-review-db--pullreq-id nil)
+      (with-temp-buffer
+        (setq-local code-review-db--pullreq-id shown)
+        (expect (code-review-db-delete-pr owner "r" 1) :to-equal 1))
+      (let ((ids (mapcar #'car (code-review-db-prune-test--rows owner))))
+        (expect ids :to-have-same-items-as (list saved shown other))
+        (expect ids :not :to-contain stale))
+      ;; once the buffer is gone, its copy goes too
+      (setq-default code-review-db--pullreq-id nil)
+      (expect (code-review-db-delete-pr owner "r" 1) :to-equal 1)
+      (expect (mapcar #'cadr (code-review-db-prune-test--rows owner)) :to-have-same-items-as '(1 2))))
+
   (it "runs when a PR is opened, and never breaks opening"
     (spy-on 'code-review-db-prune :and-throw-error 'error)
     (spy-on 'message)

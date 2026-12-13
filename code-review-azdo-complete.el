@@ -16,6 +16,7 @@
 (require 'subr-x)
 (require 'transient)
 (require 'code-review-azdo)
+(require 'code-review-azdo-cleanup)
 
 (defgroup code-review-azdo-complete nil
   "Completing Azure DevOps pull requests."
@@ -214,17 +215,26 @@ EVALUATIONS are its policy evaluations."
 ;;;; Completing
 
 (defun code-review-azdo-complete--fetch-prune (pr)
-  "Fetch PR's remote with --prune in its local clone, if known."
+  "Fetch PR's remote with --prune in its local clone, if known.
+Remote branches the fetch deleted lead to a cleanup of their PRs."
   (let* ((org (code-review-azdo--org pr))
          (project (code-review-azdo--project pr))
          (repo (oref pr repo))
          (dir (ignore-errors (code-review-azdo-local-repo org project repo t)))
-         (remote (and dir (code-review-azdo--matching-remote org project repo dir))))
+         (remote (and dir (code-review-azdo--matching-remote org project repo dir)))
+         (before (and remote (code-review-azdo-cleanup--safely "the branch list"
+                               (code-review-azdo-cleanup-remote-branches dir remote)))))
     (if (not remote)
         (message "No local clone of %s to fetch" repo)
       (code-review-azdo--git
        dir (list "fetch" "--prune" remote)
-       (lambda (_) (message "Fetched %s with --prune in %s" remote dir))
+       (lambda (_)
+         (message "Fetched %s with --prune in %s" remote dir)
+         (code-review-azdo-cleanup--safely "deleted branches"
+           (code-review-azdo-cleanup-deleted-branches
+            org project repo
+            (seq-difference before (code-review-azdo-cleanup-remote-branches dir remote)
+                            #'equal))))
        (lambda (err) (message "git fetch --prune %s failed: %s" remote err))))))
 
 (defun code-review-azdo-complete--poll (pr deadline done &optional stale-failure)
@@ -266,6 +276,9 @@ status shows anyway."
               (lambda (outcome result)
                 (pcase outcome
                   ('completed
+                   (code-review-azdo-cleanup-pr (code-review-azdo--org pr)
+                                                (code-review-azdo--project pr)
+                                                (oref pr repo) result)
                    (code-review-azdo-complete--fetch-prune pr)
                    (code-review-azdo--reload
                     (format "PR #%s merged into %s%s" (oref pr number) target

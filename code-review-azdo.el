@@ -38,6 +38,9 @@
 
 (declare-function code-review--build-buffer "code-review-section")
 (declare-function code-review-utils-build-obj "code-review-utils")
+(declare-function code-review-azdo-cleanup-mark-buffer "code-review-azdo-cleanup")
+(declare-function code-review-azdo-cleanup-pr "code-review-azdo-cleanup")
+(declare-function code-review-azdo-cleanup-dropped "code-review-azdo-cleanup")
 (defvar code-review-buffer-name)
 
 (setq azdo-core-log-function #'code-review-utils--log)
@@ -1067,6 +1070,13 @@ new even if the PR had none."
            (seq-filter #'cdr (azdo-core-get (oref pr raw-infos)
                                                     'azdo 'thread-activity))))))
 
+(defun code-review-azdo--cleanup-if-over (pr api-pr)
+  "Clean up after PR when API-PR, as just fetched, is completed or abandoned."
+  (when (member (alist-get 'status api-pr) '("completed" "abandoned"))
+    (require 'code-review-azdo-cleanup)
+    (code-review-azdo-cleanup-pr (code-review-azdo--org pr) (code-review-azdo--project pr)
+                                 (oref pr repo) api-pr)))
+
 (cl-defmethod code-review--internal-diff ((_pr code-review-azdo-repo) res)
   "Diff of the PR in RES."
   (or (nth 0 res) ""))
@@ -1078,11 +1088,14 @@ new even if the PR had none."
   (code-review-azdo-normalize (nth 1 res) (or (nth 0 res) "") (code-review-azdo--seen pr)))
 
 (cl-defmethod code-review--after-build ((obj code-review-azdo-repo) res msg)
-  "Update the cache with RES, the load of OBJ, and tell about new threads.
+  "Clean up if RES shows OBJ closed, update the cache and tell about new threads.
 Tells nothing when MSG says something."
   (cl-incf (gethash (code-review-azdo--load-key obj) code-review-azdo--draws 0))
+  ;; stored first: cleaning up a closed PR forgets its load
   (unless code-review-azdo--drawing-load
     (code-review-azdo--cache-safely (code-review-azdo--store-load obj res)))
+  (code-review-azdo--cache-safely
+    (code-review-azdo--cleanup-if-over obj (alist-get 'pr (nth 1 res))))
   (let ((pr (code-review-db-get-pullreq)))
     (code-review-azdo--cache-safely (code-review-azdo--after-load pr))
     (when (eq code-review-azdo-mark-threads-read 'on-open)
@@ -1768,9 +1781,13 @@ Runs on every render of a review.  Each Azure DevOps PR has a buffer of
 its own; the other forges share one, pinned to the PR it shows last, so
 that selecting it after an Azure DevOps review makes its PR current
 again."
-  (when (ignore-errors (code-review-db-get-pullreq))
+  (when-let* ((pr (ignore-errors (code-review-db-get-pullreq))))
     (setq-local code-review-db--pullreq-id code-review-db--pullreq-id
                 code-review-buffer-name (buffer-name))
+    (when (code-review-azdo-repo-p pr)
+      (code-review-azdo--cache-safely
+        (code-review-azdo-cleanup-mark-buffer
+         (current-buffer) (azdo-core-get (oref pr raw-infos) 'azdo 'status))))
     (add-hook 'window-selection-change-functions
               #'code-review-azdo--select-review-h nil t)))
 
@@ -1806,6 +1823,10 @@ Prefers the upstream remote of the current branch, then origin."
 
 (defconst code-review-azdo--prs-page-size 100
   "Pull requests asked for per page.")
+
+(defun code-review-azdo--page-limit ()
+  "Most pull requests a paged list returns; a list this long may be cut short."
+  (* code-review-azdo--prs-page-size azdo-core-max-pages))
 
 (defun code-review-azdo--plist-key (plist)
   "Cache key of the repository in PLIST."
@@ -1846,6 +1867,15 @@ CACHED are the PRs shown meanwhile; say when the list changed."
                   (gone (length (cl-set-difference old new))))
              (code-review-azdo--cache-safely
                (code-review-azdo-db-put-prs (code-review-azdo--plist-key plist) prs))
+             ;; a PR missing from a complete list is probably over: ask
+             ;; Azure DevOps before cleaning up.  A list cut at the page
+             ;; limit proves nothing.
+             (when (and (> gone 0) (< (length prs) (code-review-azdo--page-limit)))
+               (code-review-azdo--cache-safely
+                 (require 'code-review-azdo-cleanup)
+                 (code-review-azdo-cleanup-dropped
+                  (plist-get plist :org) (plist-get plist :project) (plist-get plist :repo)
+                  (cl-set-difference old new))))
              (when (or (> added 0) (> gone 0))
                (message "Azure DevOps: %s%s%s since the cached list; run the command again to see them"
                         (if (> added 0) (format "%d new PR%s" added (if (= added 1) "" "s")) "")

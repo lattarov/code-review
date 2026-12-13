@@ -46,6 +46,7 @@
 (require 'code-review-actions)
 (require 'code-review-azdo)
 (require 'code-review-azdo-complete)
+(require 'code-review-azdo-cleanup)
 (require 'code-review-azdo-new-pr)
 
 (defgroup code-review nil
@@ -360,7 +361,8 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
     ("R" "Add reviewers (C-u: required)" code-review-azdo-add-reviewer)
     ("C" "Complete / auto-complete / draft" code-review-azdo-complete)]
    [("u" "Mark threads read" code-review-azdo-mark-read)
-    ("b" "Browse PR / file" code-review-azdo-browse)]])
+    ("b" "Browse PR / file" code-review-azdo-browse)
+    ("K" "Kill review of a merged / abandoned PR" code-review-azdo-kill-review)]])
 
 (transient-define-prefix code-review-transient-api ()
   "Code Review."

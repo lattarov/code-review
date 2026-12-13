@@ -135,6 +135,34 @@
         (expect (gethash 1 seen) :to-equal "2026-12-01")
         (expect (gethash 2 seen) :to-equal "2026-12-03"))
       (expect (hash-table-count (code-review-azdo-db-seen "o/p/r" 8)) :to-equal 0)))
+
+  (it "forgets a closed PR: its row, seen threads and unshared merge policies"
+    (code-review-azdo-db-test--with-db
+      (code-review-azdo-db-put-prs "o/p/r" (list (code-review-azdo-db-test--pr 1)
+                                                 (code-review-azdo-db-test--pr 2)))
+      (code-review-azdo-db-mark-seen "o/p/r" 1 '((0 . "x")))
+      (code-review-azdo-db-mark-seen "o/p/r" 2 '((0 . "x")))
+      (dolist (ref '("refs/heads/b1" "refs/heads/b2" "refs/heads/main"))
+        (code-review-azdo-db-put-merge-policy "o/p/r" ref '("squash") nil))
+      (code-review-azdo-db-forget-pr "o/p/r" 1 "refs/heads/b1" "refs/heads/main")
+      (expect (mapcar (lambda (p) (alist-get 'pullRequestId p)) (code-review-azdo-db-prs "o/p/r"))
+              :to-equal '(2))
+      (expect (hash-table-count (code-review-azdo-db-seen "o/p/r" 1)) :to-equal 0)
+      (expect (hash-table-count (code-review-azdo-db-seen "o/p/r" 2)) :to-equal 1)
+      (expect (code-review-azdo-db-merge-policy "o/p/r" "refs/heads/b1") :to-be nil)
+      ;; PR 2 still targets main, and its own branch is not PR 1's
+      (expect (code-review-azdo-db-merge-policy "o/p/r" "refs/heads/main") :not :to-be nil)
+      (expect (code-review-azdo-db-merge-policy "o/p/r" "refs/heads/b2") :not :to-be nil)
+      (code-review-azdo-db-forget-pr "o/p/r" 2 "refs/heads/b2" "refs/heads/main")
+      (expect (code-review-azdo-db-merge-policy "o/p/r" "refs/heads/main") :to-be nil)))
+
+  (it "remembers answers about local branches, per repository"
+    (code-review-azdo-db-test--with-db
+      (expect (code-review-azdo-db-branch-answer "o/p/r" "feat") :to-be nil)
+      (code-review-azdo-db-set-branch-answer "o/p/r" "feat" "no")
+      (expect (code-review-azdo-db-branch-answer "o/p/r" "feat") :to-equal "no")
+      (expect (code-review-azdo-db-branch-answer "o/p/other" "feat") :to-be nil)))
+
   (it "keeps the last load of the most recently loaded PRs"
     (code-review-azdo-db-test--with-db
       (let ((code-review-azdo-db-keep-loads 2))
@@ -148,7 +176,13 @@
         (expect (code-review-azdo-db-load "o/p/r" 2) :to-be nil)
         (expect (caar (code-review-azdo-db-load "o/p/r" 1))
                 :to-equal '(pr (title . "one again")))
-        (expect (code-review-azdo-db-load "o/p/other" 3) :to-be nil)))))
+        (expect (code-review-azdo-db-load "o/p/other" 3) :to-be nil))))
+
+  (it "forgets the last load of a closed PR"
+    (code-review-azdo-db-test--with-db
+      (code-review-azdo-db-put-load "o/p/r" 1 '((pr (title . "one"))) "diff")
+      (code-review-azdo-db-forget-pr "o/p/r" 1)
+      (expect (code-review-azdo-db-load "o/p/r" 1) :to-be nil))))
 
 (provide 'code-review-azdo-db-test)
 ;;; code-review-azdo-db-test.el ends here

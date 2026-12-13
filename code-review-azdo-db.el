@@ -329,5 +329,41 @@ Only the `code-review-azdo-db-keep-loads' newest loads are kept."
                              (list key pr-id)))
     (`(,data ,diff) (cons (code-review-azdo-db--read data) diff))))
 
+;;;; Cleanup of closed PRs
+
+(defun code-review-azdo-db-forget-pr (key pr-id &optional source-ref target-ref)
+  "Delete what is cached about PR-ID of repository KEY.
+That is its active-list row, its last load and its seen threads, and
+the cached merge policies of SOURCE-REF and TARGET-REF
+\(\"refs/heads/...\") unless another cached PR of KEY still uses that
+branch."
+  (let ((db (code-review-azdo-db)))
+    (with-sqlite-transaction db
+      (sqlite-execute db "DELETE FROM prs WHERE repo_key = ? AND id = ?"
+                      (list key pr-id))
+      (sqlite-execute db "DELETE FROM seen WHERE repo_key = ? AND pr_id = ?"
+                      (list key pr-id))
+      (sqlite-execute db "DELETE FROM loads WHERE repo_key = ? AND pr_id = ?"
+                      (list key pr-id))
+      (dolist (ref (delete-dups (delq nil (list source-ref target-ref))))
+        (unless (sqlite-select db "SELECT 1 FROM prs WHERE repo_key = ?1
+                                   AND (source_ref = ?2 OR target_ref = ?2) LIMIT 1"
+                               (list key ref))
+          (sqlite-execute db "DELETE FROM merge_policies WHERE repo_key = ? AND ref = ?"
+                          (list key ref)))))))
+
+(defun code-review-azdo-db-branch-answer (key branch)
+  "Remembered answer about deleting local BRANCH of repository KEY, or nil."
+  (caar (sqlite-select (code-review-azdo-db)
+                       "SELECT answer FROM branch_answers
+                        WHERE repo_key = ? AND branch = ?" (list key branch))))
+
+(defun code-review-azdo-db-set-branch-answer (key branch answer)
+  "Remember ANSWER (a string, e.g. \"no\") about deleting local BRANCH of KEY."
+  (sqlite-execute (code-review-azdo-db)
+                  "INSERT OR REPLACE INTO branch_answers (repo_key, branch, answer, updated)
+                   VALUES (?, ?, ?, ?)"
+                  (list key branch answer (code-review-azdo-db--now))))
+
 (provide 'code-review-azdo-db)
 ;;; code-review-azdo-db.el ends here
