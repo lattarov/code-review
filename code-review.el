@@ -131,12 +131,87 @@ OUTDATED."
 
 ;;; Transient
 
+;;; Doing as magit does
+
+(defun code-review-not-here ()
+  "Refuse a magit command that makes no sense in a review buffer.
+Some configurations bind magit's commands (push, reset, revert...)
+in review buffers too, where they would act on whatever repository
+the buffer happens to be in."
+  (interactive)
+  (user-error "%s is not available in a review buffer"
+              (key-description (this-command-keys))))
+
 ;;;###autoload
 (defun code-review-ediff-dwim (&optional worktree)
   "Compare the file at point between the PR's base and head with Ediff.
 With a prefix argument, compare the base with the WORKTREE file."
   (interactive "P")
   (code-review-ediff (code-review-db-get-pullreq) worktree))
+
+(defun code-review--goto-section-type (type what)
+  "Go to the first section of TYPE in the review buffer; WHAT names it."
+  (if-let* ((section (let (found)
+                       ;; the outermost one: some sections nest their own type
+                       (magit-map-sections
+                        (lambda (s)
+                          (when (and (eq (oref s type) type)
+                                     (or (null found) (< (oref s start) (oref found start))))
+                            (setq found s))))
+                       found)))
+      (progn (push-mark nil t)
+             (goto-char (oref section start))
+             (when (oref section hidden)
+               (magit-section-show section)))
+    (user-error "No %s section" what)))
+
+(defmacro code-review--define-jump (name type what)
+  "Define `code-review-jump-to-NAME', going to the section of TYPE named WHAT."
+  (declare (indent defun))
+  `(defun ,(intern (format "code-review-jump-to-%s" name)) ()
+     ,(format "Jump to the %s section." what)
+     (interactive)
+     (code-review--goto-section-type ',type ,what)))
+
+(code-review--define-jump commits code-review-commits-header-section "Commits")
+(code-review--define-jump description code-review-description-section "Description")
+(code-review--define-jump feedback code-review-feedback-section "Your Review Feedback")
+(code-review--define-jump conversation code-review-comment-header-section "Conversation")
+(code-review--define-jump files code-review-files-report-section "Files changed")
+
+;;;###autoload (autoload 'code-review-jump "code-review" nil t)
+(transient-define-prefix code-review-jump ()
+  "In a review buffer, jump to a section, like `magit-status-jump'."
+  [["Jump to"
+    ("c" "Commits" code-review-jump-to-commits)
+    ("d" "Description" code-review-jump-to-description)
+    ("f" "Your review feedback" code-review-jump-to-feedback)
+    ("o" "Conversation" code-review-jump-to-conversation)
+    ("F" "Files changed" code-review-jump-to-files)]])
+
+;;;###autoload (autoload 'code-review-dispatch "code-review" nil t)
+(transient-define-prefix code-review-dispatch ()
+  "Show the commands of the review buffer and their keys, like `magit-dispatch'.
+Each key is the one that runs the command directly in the review
+buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-comment-commit] sends, \\[code-review-comment-quit] cancels and \\[code-review-input-mention-user-at-point] mentions someone."
+  [["Transient and dwim commands"
+    ("r" "Review actions" code-review-transient-api)
+    ("e" "Ediff (dwim)" code-review-ediff-dwim)
+    ("E" "Ediff (C-u: with worktree)" code-review-ediff-dwim)
+    ("f" "Visit file at PR revision" code-review-visit-file)
+    ("j" "Jump to section" code-review-jump)]
+   ["Comments"
+    ("RET" "Comment, reply or edit at point" code-review-comment-add-or-edit)
+    ("C-c RET" "Single diff comment, sent now" code-review-submit-single-diff-comment-at-point)
+    ("C-c C-s" "Code suggestion" code-review-comment-code-suggestion)]
+   ["Sections"
+    ("TAB" "Toggle" magit-section-toggle)
+    ("z o" "Open" magit-section-show)
+    ("z c" "Close" magit-section-hide)]
+   ["Buffer"
+    ("G" "Reload" code-review-reload)
+    ("q" "Quit" code-review-quit)
+    ("H" "Section info" magit-describe-section)]])
 
 (transient-define-prefix code-review-transient-api ()
   "Code Review."
@@ -177,11 +252,25 @@ With a prefix argument, compare the base with the WORKTREE file."
     (define-key map (kbd "C-c RET") 'code-review-submit-single-diff-comment-at-point)
     (define-key map (kbd "C-c C-s") 'code-review-comment-code-suggestion)
     (define-key map (kbd "G") 'code-review-reload)
+    (define-key map (kbd "?") 'code-review-dispatch)
+    (define-key map (kbd "h") 'code-review-dispatch)
+    (define-key map (kbd "j") 'code-review-jump)
     (define-key map (kbd "e") 'code-review-ediff-dwim)
     (define-key map (kbd "E") 'code-review-ediff-dwim)
     ;; Remaps also apply to keys bound by evil-collection's magit list.
+    (define-key map [remap magit-dispatch] 'code-review-dispatch)
+    (define-key map [remap magit-status-jump] 'code-review-jump)
     (define-key map [remap magit-ediff-dwim] 'code-review-ediff-dwim)
     (define-key map [remap magit-ediff] 'code-review-ediff-dwim)
+    (define-key map [remap magit-refresh] 'code-review-reload)
+    (define-key map [remap magit-refresh-all] 'code-review-reload)
+    (define-key map [remap magit-jump-to-diffstat-or-diff] 'code-review-jump-to-files)
+    (dolist (cmd '(magit-push magit-reset-quickly magit-reset magit-delete-thing
+                   magit-file-untrack magit-revert-no-commit magit-revert
+                   magit-submodule magit-subtree magit-git-command
+                   magit-jump-to-staged magit-jump-to-unstaged
+                   magit-diff-less-context))
+      (define-key map (vector 'remap cmd) 'code-review-not-here))
     (define-key map (kbd "q") 'code-review-quit)
     ;; evil-collection binds q to magit's bury command in normal state
     (define-key map [remap quit-window] 'code-review-quit)

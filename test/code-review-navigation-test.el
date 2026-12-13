@@ -26,5 +26,45 @@
       (expect (mapcar #'window-buffer (window-list)) :to-have-same-items-as (list a b))
       (mapc #'kill-buffer (list a b review)))))
 
+(defun code-review-navigation-test--line ()
+  "The line at point."
+  (buffer-substring-no-properties (pos-bol) (pos-eol)))
+
+(describe "Review buffers"
+  (before-each
+    (let ((code-review-new-buffer-window-strategy #'switch-to-buffer))
+      (code-review-test-render)))
+  (after-each (code-review-test-clean-up))
+  (it "bind magit's keys to their review equivalents"
+    (with-current-buffer code-review-buffer-name
+      (expect (key-binding "?") :to-be 'code-review-dispatch)
+      (expect (key-binding "j") :to-be 'code-review-jump)
+      (expect (key-binding "E") :to-be 'code-review-ediff-dwim)
+      (expect (key-binding "e") :to-be 'code-review-ediff-dwim)
+      (dolist (cmd '(magit-dispatch magit-status-jump magit-ediff magit-refresh))
+        (expect (command-remapping cmd) :not :to-be nil))
+      (expect (command-remapping 'magit-jump-to-diffstat-or-diff) :to-be 'code-review-jump-to-files)
+      (dolist (cmd '(magit-push magit-reset-quickly magit-reset magit-revert magit-delete-thing))
+        (expect (command-remapping cmd) :to-be 'code-review-not-here))))
+  (it "refuse magit's repository commands"
+    (expect (code-review-not-here) :to-throw 'user-error))
+  (it "jump to their sections like magit-status-jump"
+    (with-current-buffer code-review-buffer-name
+      (dolist (case '((code-review-jump-to-commits . "Commits")
+                      (code-review-jump-to-description . "Description")
+                      (code-review-jump-to-feedback . "Your Review Feedback")
+                      (code-review-jump-to-conversation . "Conversation")
+                      (code-review-jump-to-files . "Files changed")))
+        (goto-char (point-max))
+        (funcall (car case))
+        (expect (code-review-navigation-test--line)
+                :to-match (concat "^" (regexp-quote (cdr case)))))))
+  (it "say when a section is missing"
+    (with-temp-buffer
+      (code-review-mode)
+      (let ((inhibit-read-only t))
+        (magit-insert-section (code-review-test-root) (insert "x\n")))
+      (expect (code-review-jump-to-commits) :to-throw 'user-error '("No Commits section")))))
+
 (provide 'code-review-navigation-test)
 ;;; code-review-navigation-test.el ends here
