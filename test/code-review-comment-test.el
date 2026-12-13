@@ -6,6 +6,7 @@
 (require 'buttercup)
 (require 'forge-pullreq)
 (require 'code-review-comment)
+(require 'code-review-test-util)
 
 (defconst sample-raw-comments
   `(;; comment 1
@@ -98,6 +99,22 @@
   (it "should flat the structure, add state and login to the comment level."
     (let ((group (code-review-utils-make-group sample-raw-comments)))
       (expect group :to-have-same-items-as sample-grouped-raw-comments))))
+
+(describe "Single top-level comment"
+  (after-each (delete-other-windows))
+  (it "is posted on C-c C-c, after the command that opened the editor returned"
+    (let (sent)
+      (code-review-test-render)
+      (spy-on 'code-review-new-issue-comment
+              :and-call-fake (lambda (_pr msg _cb) (setq sent msg)))
+      (code-review-submit-single-top-level-comment)
+      (with-current-buffer code-review-comment-buffer-name
+        (goto-char (point-max))
+        (insert "hello")
+        (code-review-comment-commit))
+      (expect sent :to-equal "hello")
+      ;; a failed post must not turn the next comment into a single one
+      (expect code-review-comment-single-comment? :to-be nil))))
 
 (provide 'code-review-comment-test)
 ;;; code-review-comment-test.el ends here

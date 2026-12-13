@@ -417,7 +417,10 @@ Inform if a SUGGESTION-CODE? is being proposed."
                             (let ((code-review-section-full-refresh? t))
                               (code-review--build-buffer)
                               (code-review-comment-reset-global-vars)))))
-            (code-review-new-issue-comment pr msg callback)))
+            (code-review-new-issue-comment pr msg callback)
+            ;; now, not only on success: a failed post must not turn the
+            ;; next comment into a single comment
+            (setq code-review-comment-single-comment? nil)))
          (t
           (progn
             (oset code-review-comment-uncommitted msg comment-text)

@@ -245,9 +245,10 @@ Optionally set a FEEDBACK message."
 (defun code-review-submit-single-top-level-comment ()
   "Submit a single comment without an attached Review."
   (interactive)
-  (let ((code-review-comment-single-comment? t))
-    (code-review-comment-add
-     code-review-comment-single-comment-msg)))
+  ;; set, not let-bound: C-c C-c in the editor runs after this returns
+  (setq code-review-comment-single-comment? t)
+  (code-review-comment-add
+   code-review-comment-single-comment-msg))
 
 ;;;###autoload
 (defun code-review-submit-single-diff-comment-at-point ()
