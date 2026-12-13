@@ -103,12 +103,16 @@ RESPONDER gets (METHOD URL BODY) and returns (STATUS . TEXT)."
         (match-string-no-properties 1))))))
 
 (defmacro code-review-azdo-test--fresh (&rest body)
-  "Run BODY without any clone remembered in this session."
+  "Run BODY with an empty cache and no session state."
   (declare (indent 0))
-  `(progn
+  `(let* ((cache-dir (make-temp-file "code-review-azdo-cache" t))
+          (code-review-azdo-db-file (expand-file-name "cache.sqlite" cache-dir))
+          (code-review-azdo-repository-directories nil))
      (clrhash code-review-azdo--known-dirs)
      (unwind-protect (progn ,@body)
-       (clrhash code-review-azdo--known-dirs))))
+       (code-review-azdo-db-close)
+       (clrhash code-review-azdo--known-dirs)
+       (delete-directory cache-dir t))))
 
 (provide 'code-review-azdo-test-util)
 ;;; code-review-azdo-test-util.el ends here

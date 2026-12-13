@@ -119,6 +119,7 @@ comments) and `promote-comment-to-issue'.")
   "Nothing is supported by default."
   nil)
 
+
 (cl-defgeneric code-review-ediff (obj worktree)
   "Compare the file at point of OBJ's review with Ediff.
 Compare the PR's base and head, or the base and the WORKTREE file.")
@@ -164,6 +165,13 @@ from the local branch of that name."
                           (magit-rev-verify branch)))))
     (when (and target (magit-commit-p head))
       (cons (magit-git-string "merge-base" target head) head))))
+
+(cl-defgeneric code-review-mention-string (obj user)
+  "Text mentioning USER, an element of `code-review-get-assignable-users' of OBJ.")
+
+(cl-defmethod code-review-mention-string (_obj user)
+  "Mention USER by login: @login."
+  (concat "@" (alist-get 'login user)))
 
 (cl-defgeneric code-review-set-thread-status-at-point (obj)
   "Ask for and set the status of the comment thread at point in OBJ's review.")

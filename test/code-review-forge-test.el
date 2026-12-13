@@ -295,6 +295,7 @@
   :var (diff infos)
   (before-each
     (spy-on 'code-review--trigger-hooks)
+    (spy-on 'code-review-azdo--refresh-people)
     (spy-on 'code-review-azdo-local-repo :and-return-value "/tmp/")
     (spy-on 'code-review-diff-deferred :and-call-fake (lambda (_) (deferred:succeed diff)))
     (spy-on 'code-review-infos-deferred
@@ -453,11 +454,12 @@
       (expect (render 'azdo
                       '((comments (nodes ((author (login . "alice")) (bodyHTML . "hello")
                                           (databaseId . 1) (createdAt . "2021-01-02T10:00:00Z")
-                                          (azdo-thread-id . 7) (azdo-thread-status . "active"))
+                                          (azdo-thread-id . 7) (azdo-thread-status . "active")
+                                          (azdo-new . t))
                                          ((author (login . "bob")) (bodyHTML . "re")
                                           (databaseId . 2) (createdAt . "2021-01-03T10:00:00Z")
                                           (azdo-thread-id . 7))))))
-              :to-equal "Thread #7 active\n@alice - <time>\n hello\n\n@bob - <time>\n re\n\n\n")
+              :to-equal "Thread #7 active NEW\n@alice - <time>\n hello\n\n@bob - <time>\n re\n\n\n")
       (expect (render 'azdo '((comments (nodes)))) :to-equal "No conversation found.\n\n"))))
 
 (describe "The PR revisions in a local clone"

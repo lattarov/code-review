@@ -1711,6 +1711,12 @@ If you want to display a minibuffer MSG in the end."
 (cl-defgeneric code-review--internal-infos (obj res)
   "Return the raw infos to store for OBJ out of the fetched RES.")
 
+(cl-defgeneric code-review--after-build (obj res msg)
+  "Called once the review buffer of OBJ is drawn from RES, before saying MSG.")
+
+(cl-defmethod code-review--after-build (_obj _res _msg)
+  "Nothing to do by default.")
+
 (cl-defmethod code-review--internal-build ((obj code-review-db-pullreq) progress res &optional buff-name msg)
   "Helper function to build process for OBJ based on the fetched RES informing PROGRESS.
 Each forge only says how to transform the diff and the infos in RES."
@@ -1727,6 +1733,7 @@ Each forge only says how to transform the diff and the infos in RES."
     ;; 1.2 trigger renders
     (progress-reporter-update progress 5)
     (code-review--trigger-hooks buff-name nil msg)
+    (code-review--after-build obj res msg)
     (progress-reporter-done progress)))
 
 (cl-defmethod code-review--internal-diff ((_github code-review-github-repo) res)

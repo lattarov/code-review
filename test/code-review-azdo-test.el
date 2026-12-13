@@ -615,6 +615,7 @@
   :var (b1 b2)
   (before-each
     (spy-on 'code-review-azdo-local-repo :and-return-value temporary-file-directory)
+    (spy-on 'code-review-azdo--refresh-people)
     (spy-on 'code-review-diff-deferred
             :and-call-fake (lambda (_obj) (deferred:succeed (code-review-azdo-test--diff))))
     (spy-on 'code-review-infos-deferred
@@ -767,7 +768,9 @@
     (let ((azdo-core-request-function
            (code-review-azdo-test--fake-http (code-review-azdo-test--pager 120)))
           (plist '(:org "o" :project "p" :repo "r")))
-      (expect (length (code-review-azdo--search-prs plist nil)) :to-be 120)
+      (cl-letf (((symbol-function 'code-review-azdo-db-put-prs) #'ignore)
+                ((symbol-function 'code-review-azdo-db-put-pr) #'ignore))
+        (expect (length (code-review-azdo--search-prs plist nil)) :to-be 120))
       (expect (car (code-review-azdo-test--urls)) :to-match "searchCriteria.status=active"))))
 
 (describe "Loading"

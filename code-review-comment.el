@@ -731,14 +731,17 @@ Send with \\[code-review-comment-remote-edit-commit], abort with \
   "Insert @USERNAME at current point to mention an user."
   (interactive)
   (let* ((pr (code-review-db-get-pullreq))
+         (users (code-review-get-assignable-users pr))
          (user (completing-read
                 "Mention user: "
                 (-map
                  (lambda (it)
                    (a-get it 'login))
-                 (code-review-get-assignable-users pr))
+                 users)
                 nil 'require-match)))
-    (insert "@" user " ")))
+    (insert (code-review-mention-string
+             pr (seq-find (lambda (u) (equal (a-get u 'login) user)) users))
+            " ")))
 
 ;;;###autoload
 (defun code-review-comment-quit ()

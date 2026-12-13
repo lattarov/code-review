@@ -34,6 +34,7 @@
 (require 'code-review-section)
 (require 'code-review-comment)
 (require 'code-review-actions)
+(require 'code-review-azdo-db)
 
 (declare-function code-review--build-buffer "code-review-section")
 (declare-function code-review-utils-build-obj "code-review-utils")
@@ -57,6 +58,25 @@
 %o is replaced by the organization, %p the project, %r the
 repository and %n the PR number."
   :type 'string)
+
+(defcustom code-review-azdo-mark-threads-read 'on-open
+  "When threads with new activity stop being marked NEW.
+`on-open': once the PR has been loaded (including reloads).  nil:
+only with `code-review-azdo-mark-read'."
+  :type '(choice (const :tag "When the PR is loaded" on-open)
+                 (const :tag "Only with code-review-azdo-mark-read" nil)))
+
+(defcustom code-review-azdo-open-from-cache t
+  "Whether opening a PR draws its last load at once.
+The PR is then fetched in the background and redrawn only if it
+changed.  \\[code-review-reload] always fetches before drawing.  See
+`code-review-azdo-db-keep-loads'."
+  :type 'boolean)
+
+(defcustom code-review-azdo-people-max-age (* 24 60 60)
+  "Seconds before the cached members of a project's teams are refetched.
+They are used to complete @mentions and reviewers."
+  :type 'natnum)
 
 (defcustom code-review-azdo-request-changes-vote -5
   "Vote cast when submitting a review with \"Request Changes\".
@@ -94,6 +114,16 @@ converter is used."
                 (length description) code-review-azdo--description-limit)))
 
 ;;; Class
+
+(defmacro code-review-azdo--cache-safely (&rest body)
+  "Run BODY, reporting errors instead of signaling them.
+The cache is an optimisation: it must never break a command, even with
+`debug-on-error' (unlike `with-demoted-errors')."
+  (declare (indent 0) (debug t))
+  `(condition-case err
+       (progn ,@body)
+     (error (message "code-review-azdo cache: %s" (error-message-string err))
+            nil)))
 
 (defclass code-review-azdo-repo (code-review-db-pullreq)
   ((callback :initform nil))
@@ -173,6 +203,98 @@ OWNER is \"org/project\", REPO the repository name, NUMBER the PR id.")
        (let ((me (alist-get 'authenticatedUser data)))
          (puthash org me code-review-azdo--me)
          me)))))
+
+;;; People
+
+(defvar code-review-azdo--people-in-flight nil
+  "Keys (\"people:ORG/PROJECT\") whose people are being fetched.")
+
+(defun code-review-azdo--refresh-people (pr &optional force)
+  "Fetch the members of the teams of PR's project in the background.
+Only when older than `code-review-azdo-people-max-age', or FORCE."
+  (let* ((org (code-review-azdo--org pr))
+         (project (code-review-azdo--project pr))
+         (what (format "people:%s/%s" org project)))
+    (when (and (not (member what code-review-azdo--people-in-flight))
+               (or force (code-review-azdo--cache-safely
+                           (code-review-azdo-db-stale-p what code-review-azdo-people-max-age))))
+      ;; In flight, so that concurrent calls do not fetch twice; marked
+      ;; fetched only once the teams arrived, so a failure retries.
+      (push what code-review-azdo--people-in-flight)
+      (azdo-core-request-paged
+       org (format "_apis/projects/%s/teams" (azdo-core-hex project))
+       :page-size 500 :api-version "7.1-preview.3"
+       :then
+       (lambda (data)
+         (let ((teams (alist-get 'value data)))
+           (setq code-review-azdo--people-in-flight
+                 (delete what code-review-azdo--people-in-flight))
+           (code-review-azdo--cache-safely (code-review-azdo-db-touch what))
+           (code-review-azdo--cache-safely
+             (code-review-azdo-db-put-identities
+              org (mapcar (lambda (team) `((id . ,(alist-get 'id team))
+                                           (displayName . ,(alist-get 'name team))
+                                           (isContainer . t)))
+                          teams)
+              project))
+           (dolist (team teams)
+             (azdo-core-request-paged
+              org (format "_apis/projects/%s/teams/%s/members"
+                          (azdo-core-hex project) (alist-get 'id team))
+              :page-size 1000
+              :then (lambda (members)
+                      (code-review-azdo--cache-safely
+                        (code-review-azdo-db-put-identities
+                         org (mapcar (lambda (m) (alist-get 'identity m))
+                                     (alist-get 'value members))
+                         project)))
+              :else #'ignore))))
+       :else (lambda (msg)
+               (setq code-review-azdo--people-in-flight
+                     (delete what code-review-azdo--people-in-flight))
+               (message "Azure DevOps: could not fetch the people of %s: %s"
+                        project msg))))))
+
+(defun code-review-azdo--crm-safe (name)
+  "NAME without the commas that separate choices in `completing-read-multiple'.
+Directory display names are often \"Last, First\": they become
+\"Last First\"."
+  (string-trim (replace-regexp-in-string "[ \t]*,[ \t]*" " " (or name ""))))
+
+(defconst code-review-azdo--mention-regexp
+  "@<\\([0-9A-Fa-f]\\{8\\}-[0-9A-Fa-f-]\\{27\\}\\)>"
+  "Markdown mention of an identity: @<GUID>.")
+
+(defun code-review-azdo--org-of-pr (pr)
+  "Organization of the API pull request PR, from its repository URL."
+  (when-let* ((url (azdo-core-get pr 'repository 'url)))
+    (cond ((string-match "dev\\.azure\\.com/\\([^/]+\\)" url) (match-string 1 url))
+          ((string-match "//\\([^.]+\\)\\.visualstudio\\.com" url) (match-string 1 url)))))
+
+(defun code-review-azdo--resolve-mentions (md names org)
+  "Replace @<GUID> mentions in MD by @Name.
+NAMES is a hash table of lowercase ids to names; the cache of ORG is
+used for other ids.  Unknown mentions are kept as they are."
+  (if (not (and md (string-match-p code-review-azdo--mention-regexp md)))
+      md
+    (replace-regexp-in-string
+     code-review-azdo--mention-regexp
+     (lambda (m)
+       (let ((id (downcase (match-string 1 m))))
+         (if-let* ((name (or (gethash id names)
+                             (and org (code-review-azdo--cache-safely
+                                        (code-review-azdo-db-identity-name org id))))))
+             (concat "@" name)
+           m)))
+     md t t)))
+
+(defun code-review-azdo--names (identities)
+  "Hash table of lowercase id to display name of IDENTITIES."
+  (let ((table (make-hash-table :test #'equal)))
+    (dolist (i identities)
+      (when-let* ((id (alist-get 'id i)) (name (alist-get 'displayName i)))
+        (puthash (downcase id) name table)))
+    table))
 
 ;;; Markdown
 
@@ -286,14 +408,28 @@ Uses `code-review-azdo-markdown-command' once for the whole batch."
                      (code-review-azdo--remotes directory)))))
 
 (defun code-review-azdo--remember-dir (key dir)
-  "Record DIR as the local clone of repository KEY; return it."
+  "Record DIR as the local clone of repository KEY, for good; return it."
   (let ((dir (file-name-as-directory (expand-file-name dir))))
-    (puthash key dir code-review-azdo--known-dirs)))
+    (puthash key dir code-review-azdo--known-dirs)
+    (code-review-azdo--cache-safely
+      (unless (equal (code-review-azdo-db-repo-dir key) dir)
+        (code-review-azdo-db-set-repo-dir key dir)))
+    dir))
+
+(defun code-review-azdo--cached-dir (key org project repo)
+  "Clone of ORG/PROJECT/REPO recorded under KEY in the cache, if still valid."
+  (when-let* ((dir (code-review-azdo--cache-safely
+                     (code-review-azdo-db-repo-dir key)))
+              ((file-directory-p dir))
+              ((code-review-azdo--matching-remote org project repo dir)))
+    dir))
 
 (defun code-review-azdo-local-repo (org project repo &optional no-prompt)
   "Return the local clone directory of ORG/PROJECT/REPO.
-Look at earlier answers in this session, `default-directory' and
-`code-review-azdo-repository-directories', then prompt unless NO-PROMPT."
+Look at earlier answers in this session, `default-directory',
+`code-review-azdo-repository-directories' and the cache of earlier
+sessions, then prompt unless NO-PROMPT.  The answer is remembered
+across sessions."
   (let ((key (code-review-azdo--repo-key org project repo)))
     (or (gethash key code-review-azdo--known-dirs)
         (when-let* ((top (magit-toplevel))
@@ -303,6 +439,8 @@ Look at earlier answers in this session, `default-directory' and
                                        :key (lambda (k) (downcase (car k)))
                                        :test #'equal))))
           (code-review-azdo--remember-dir key dir))
+        (when-let* ((dir (code-review-azdo--cached-dir key org project repo)))
+          (puthash key dir code-review-azdo--known-dirs))
         (unless no-prompt
           (let ((dir (read-directory-name
                       (format "Local clone of %s/%s/%s: " org project repo))))
@@ -463,8 +601,34 @@ Look at earlier answers in this session, `default-directory' and
       ;; not in the current diff: show it as outdated at the top of the file
       (list path 1 t))))
 
-(defun code-review-azdo-normalize (data diff)
-  "Turn fetched Azure DevOps DATA and DIFF into code-review raw infos."
+(defun code-review-azdo--date< (a b)
+  "Non-nil when ISO 8601 date A is before B."
+  (condition-case nil
+      (time-less-p (date-to-time a) (date-to-time b))
+    (error (string< a b))))
+
+(defun code-review-azdo--thread-activity (thread)
+  "Date of the latest activity on THREAD."
+  (let ((dates (delq nil (cons (alist-get 'lastUpdatedDate thread)
+                               (mapcar (lambda (c) (or (alist-get 'lastUpdatedDate c)
+                                                       (alist-get 'publishedDate c)))
+                                       (code-review-azdo--thread-comments thread))))))
+    (car (sort dates (lambda (a b) (code-review-azdo--date< b a))))))
+
+(defun code-review-azdo--thread-new-p (thread seen)
+  "Non-nil when THREAD has activity not in SEEN.
+SEEN is a hash table of thread ids to the activity seen last; an
+empty one means the PR was never loaded, when nothing is new."
+  (when (and seen (> (hash-table-count seen) 0))
+    (let ((last (gethash (alist-get 'id thread) seen))
+          (activity (code-review-azdo--thread-activity thread)))
+      (or (null last)
+          (and activity (code-review-azdo--date< last activity))))))
+
+(defun code-review-azdo-normalize (data diff &optional seen)
+  "Turn fetched Azure DevOps DATA and DIFF into code-review raw infos.
+SEEN, as returned by `code-review-azdo-db-seen', flags the threads
+with activity since then."
   (let* ((pr (alist-get 'pr data))
          (threads (azdo-core-get data 'threads 'value))
          (tables (code-review-azdo-diff-tables diff))
@@ -473,9 +637,12 @@ Look at earlier answers in this session, `default-directory' and
          (visible (seq-filter #'code-review-azdo--thread-comments threads))
          (all-comments (mapcan (lambda (th) (copy-sequence (code-review-azdo--thread-comments th)))
                                visible))
+         (names (code-review-azdo--names (code-review-azdo--identities data)))
+         (org (code-review-azdo--org-of-pr pr))
          (html (code-review-azdo--md->html-list
-                (cons (or (alist-get 'description pr) "")
-                      (mapcar (lambda (c) (alist-get 'content c)) all-comments))))
+                (mapcar (lambda (md) (code-review-azdo--resolve-mentions md names org))
+                        (cons (or (alist-get 'description pr) "")
+                              (mapcar (lambda (c) (alist-get 'content c)) all-comments)))))
          (desc-html (car html))
          (html-of (let ((tbl (make-hash-table :test #'eq)))
                     (cl-mapc (lambda (c h) (puthash c h tbl)) all-comments (cdr html))
@@ -484,6 +651,7 @@ Look at earlier answers in this session, `default-directory' and
          conversation reviews)
     (dolist (th visible)
       (let* ((comments (code-review-azdo--thread-comments th))
+             (new (code-review-azdo--thread-new-p th seen))
              (status (upcase (or (alist-get 'status th) "unknown")))
              (tid (alist-get 'id th)))
         ;; a context without a file (or none) makes a conversation thread
@@ -492,6 +660,7 @@ Look at earlier answers in this session, `default-directory' and
               (push `((databaseId . ,(code-review-azdo--comment-id th c))
                       (azdo-thread-id . ,tid)
                       (azdo-thread-status . ,status)
+                      (azdo-new . ,new)
                       (azdo-content . ,(alist-get 'content c))
                       (azdo-author-id . ,(azdo-core-get c 'author 'id))
                       (author . ,(code-review-azdo--author (alist-get 'author c)))
@@ -503,7 +672,7 @@ Look at earlier answers in this session, `default-directory' and
                     conversation))
           (pcase-let ((`(,path ,pos ,outdated) (code-review-azdo--thread-position th tables)))
             (push `((author . ,(code-review-azdo--author (alist-get 'author (car comments))))
-                    (state . ,status)
+                    (state . ,(if new (concat status " NEW") status))
                     (azdo-thread-id . ,tid)
                     (comments
                      (nodes
@@ -574,6 +743,8 @@ Look at earlier answers in this session, `default-directory' and
             (merge-status . ,(alist-get 'mergeStatus pr))
             (status . ,(alist-get 'status pr))
             (is-draft . ,(alist-get 'isDraft pr))
+            (reviewer-ids . ,(delq nil (mapcar (lambda (r) (alist-get 'id r))
+                                               (alist-get 'reviewers pr))))
             (target-commit . ,(azdo-core-get pr 'lastMergeTargetCommit 'commitId))
             (me-id . ,(alist-get 'id me))
             (me-name . ,(alist-get 'providerDisplayName me))
@@ -581,6 +752,11 @@ Look at earlier answers in this session, `default-directory' and
             (latest-iteration . ,(when iterations
                                    (apply #'max (mapcar (lambda (i) (alist-get 'id i)) iterations))))
             (policies . ,(azdo-core-get data 'policies 'value))
+            (thread-activity . ,(mapcar (lambda (th) (cons (alist-get 'id th)
+                                                           (code-review-azdo--thread-activity th)))
+                                        visible))
+            (new-threads . ,(seq-count (lambda (th) (code-review-azdo--thread-new-p th seen))
+                                       visible))
             (statuses . ,(code-review-azdo--latest-statuses
                           (azdo-core-get data 'statuses 'value)))))))
 
@@ -599,17 +775,189 @@ Look at earlier answers in this session, `default-directory' and
 
 ;;; Building the buffer
 
+(defvar code-review-azdo--drawing-load nil
+  "Non-nil while a PR is drawn from its stored last load.
+What the load tells is old: it is neither remembered nor stored again.")
+
+(defvar code-review-azdo--draws (make-hash-table :test #'equal)
+  "PR load key -> number of times the PR was drawn.
+A background refresh draws only if no other draw came in between.")
+
+(defun code-review-azdo--load-key (pr)
+  "Key of PR in `code-review-azdo--draws'."
+  (format "%s#%s" (code-review-azdo--pr-key pr) (oref pr number)))
+
+(defun code-review-azdo--store-load (pr res)
+  "Store the fetched RES of PR, (DIFF DATA), as its last load."
+  (when (alist-get 'pr (nth 1 res))
+    (code-review-azdo-db-put-load (code-review-azdo--pr-key pr) (oref pr number)
+                                  (nth 1 res) (or (nth 0 res) ""))))
+
+(defun code-review-azdo--fetch-load-deferred (pr)
+  "Deferred (DATA . DIFF) of PR, as a full build fetches them."
+  (deferred:nextc (code-review-azdo--fetch-all-deferred pr)
+    (lambda (data)
+      (deferred:nextc (code-review-azdo--diff-deferred pr (alist-get 'pr data))
+        (lambda (diff) (cons data diff))))))
+
+(defun code-review-azdo--window-lines (buffer)
+  "Windows showing BUFFER with their point and start, as line numbers."
+  (with-current-buffer buffer
+    (cons (line-number-at-pos)
+          (mapcar (lambda (w)
+                    (list w (line-number-at-pos (window-point w))
+                          (line-number-at-pos (window-start w))))
+                  (get-buffer-window-list buffer nil t)))))
+
+(defun code-review-azdo--restore-lines (buffer lines)
+  "Move BUFFER's point and windows back to LINES.
+LINES are as `code-review-azdo--window-lines' returns them."
+  (cl-flet ((pos (line) (save-excursion (goto-char (point-min))
+                                        (forward-line (1- line))
+                                        (point))))
+    (with-current-buffer buffer
+      (goto-char (pos (car lines)))
+      (pcase-dolist (`(,w ,point ,start) (cdr lines))
+        (when (and (window-live-p w) (eq (window-buffer w) buffer))
+          (set-window-start w (pos start) t)
+          (set-window-point w (pos point)))))))
+
+(defun code-review-azdo--redraw (pr name load)
+  "Draw PR in buffer NAME from LOAD, (DATA . DIFF), freshly fetched.
+Leaves the windows, and point in them, as they are."
+  (let ((buffer (get-buffer name)))
+    (if (not (and buffer
+                  (equal code-review-db--pullreq-id
+                         (buffer-local-value 'code-review-db--pullreq-id buffer))))
+        ;; closed meanwhile, or showing another copy: keep the load for next time
+        (code-review-azdo--cache-safely
+          (code-review-azdo--store-load pr (list (cdr load) (car load))))
+      (let ((lines (code-review-azdo--window-lines buffer))
+            (msg (format "%s changed since it was last loaded: redrawn" name)))
+        (save-window-excursion
+          (code-review--internal-build
+           pr (make-progress-reporter (format "Redrawing %s..." name) 1 6)
+           (list (cdr load) (car load) nil) name msg))
+        (code-review-azdo--restore-lines buffer lines)
+        (let ((new (azdo-core-get (oref (code-review-db-get-pullreq) raw-infos)
+                                          'azdo 'new-threads)))
+          (when (and new (> new 0))
+            (message "%s, %d thread%s with new activity" msg new
+                     (if (= new 1) "" "s"))))))))
+
+(defun code-review-azdo--refresh-behind (pr name load)
+  "Fetch PR, drawn in buffer NAME from its last LOAD, and redraw it if it changed.
+Nothing is drawn when the PR was drawn again meanwhile (a reload)."
+  (let ((key (code-review-azdo--load-key pr)))
+    (let ((draws (gethash key code-review-azdo--draws)))
+      (deferred:$
+        (code-review-azdo--fetch-load-deferred pr)
+        (deferred:nextc it
+          (code-review-utils-bind-pr
+           (lambda (fresh)
+             (cond ((not (equal draws (gethash key code-review-azdo--draws))))
+                   ((equal fresh load))
+                   (t (code-review-azdo--redraw pr name fresh))))))
+        (deferred:error it
+          (lambda (err)
+            (message "Azure DevOps: could not refresh %s, showing its last load: %s"
+                     name (if (stringp err) err (error-message-string err)))))))))
+
+(defun code-review-azdo--draw-load (name load)
+  "Draw the current PR in buffer NAME from its stored LOAD, then refresh it.
+Return nil, after saying why, when the load cannot be drawn."
+  (let ((pr (code-review-db-get-pullreq)))
+    (when (condition-case err
+              (let ((code-review-azdo--drawing-load t))
+                (code-review--internal-build
+                 pr (make-progress-reporter (format "Drawing %s..." name) 1 6)
+                 (list (cdr load) (car load) nil) name)
+                t)
+            (error (message "Azure DevOps: could not draw the last load of %s: %s"
+                            name (error-message-string err))
+                   nil))
+      (code-review-azdo--refresh-behind pr name load)
+      t)))
+
 (cl-defmethod code-review--auth-token-set? ((_pr code-review-azdo-repo) _res)
   "Authentication errors are reported by the request layer."
   nil)
+
+(defun code-review-azdo--identities (data)
+  "Identities (people and teams) appearing in the fetched DATA."
+  (let ((pr (alist-get 'pr data))
+        (me (alist-get 'me data)))
+    (append
+     (list (alist-get 'createdBy pr))
+     (alist-get 'reviewers pr)
+     (when me
+       (list `((id . ,(alist-get 'id me))
+               (displayName . ,(or (alist-get 'providerDisplayName me)
+                                   (alist-get 'displayName me))))))
+     (cl-loop for thread in (azdo-core-get data 'threads 'value)
+              append (cl-loop for c in (alist-get 'comments thread)
+                              when (code-review-azdo--comment-visible-p c)
+                              collect (alist-get 'author c))))))
+
+(defun code-review-azdo--remember (pr data)
+  "Cache what the fetched DATA of PR tells about its repository and people."
+  (code-review-azdo--cache-safely
+    (let* ((key (code-review-azdo--repo-key (code-review-azdo--org pr)
+                                            (code-review-azdo--project pr)
+                                            (oref pr repo)))
+           (api-pr (alist-get 'pr data)))
+      (when api-pr
+        (code-review-azdo-db-put-pr key api-pr)
+        (code-review-azdo-db-set-repo-ids
+         key (azdo-core-get api-pr 'repository 'id)
+         (azdo-core-get api-pr 'repository 'project 'id)))
+      (code-review-azdo-db-put-identities (code-review-azdo--org pr)
+                                          (code-review-azdo--identities data))
+      (code-review-azdo--refresh-people pr))))
+
+(defun code-review-azdo--pr-key (pr)
+  "Cache key of the repository of PR."
+  (code-review-azdo--repo-key (code-review-azdo--org pr) (code-review-azdo--project pr)
+                              (oref pr repo)))
+
+(defun code-review-azdo--seen (pr)
+  "Thread activity seen on PR, from the cache."
+  (code-review-azdo--cache-safely
+    (code-review-azdo-db-seen (code-review-azdo--pr-key pr) (oref pr number))))
+
+(defun code-review-azdo--mark-seen (pr)
+  "Record the current thread activity of PR as seen.
+Thread 0 records the visit itself, so that threads created later are
+new even if the PR had none."
+  (code-review-azdo--cache-safely
+    (code-review-azdo-db-mark-seen
+     (code-review-azdo--pr-key pr) (oref pr number)
+     (cons (cons 0 (format-time-string "%FT%TZ" nil t))
+           (seq-filter #'cdr (azdo-core-get (oref pr raw-infos)
+                                                    'azdo 'thread-activity))))))
 
 (cl-defmethod code-review--internal-diff ((_pr code-review-azdo-repo) res)
   "Diff of the PR in RES."
   (or (nth 0 res) ""))
 
-(cl-defmethod code-review--internal-infos ((_pr code-review-azdo-repo) res)
-  "Infos of the PR in RES, normalized."
-  (code-review-azdo-normalize (nth 1 res) (or (nth 0 res) "")))
+(cl-defmethod code-review--internal-infos ((pr code-review-azdo-repo) res)
+  "Infos of PR in RES, normalized; remember what they tell on the way."
+  (unless code-review-azdo--drawing-load
+    (code-review-azdo--remember pr (nth 1 res)))
+  (code-review-azdo-normalize (nth 1 res) (or (nth 0 res) "") (code-review-azdo--seen pr)))
+
+(cl-defmethod code-review--after-build ((obj code-review-azdo-repo) res msg)
+  "Update the cache with RES, the load of OBJ, and tell about new threads.
+Tells nothing when MSG says something."
+  (cl-incf (gethash (code-review-azdo--load-key obj) code-review-azdo--draws 0))
+  (unless code-review-azdo--drawing-load
+    (code-review-azdo--cache-safely (code-review-azdo--store-load obj res)))
+  (let ((pr (code-review-db-get-pullreq)))
+    (when (eq code-review-azdo-mark-threads-read 'on-open)
+      (code-review-azdo--mark-seen pr))
+    (let ((new (azdo-core-get (oref pr raw-infos) 'azdo 'new-threads)))
+      (when (and new (> new 0) (not msg))
+        (message "%d thread%s with new activity, marked NEW" new (if (= new 1) "" "s"))))))
 
 (cl-defmethod code-review--insert-conversation-section ((pr code-review-azdo-repo))
   "Insert the conversation threads of PR."
@@ -621,7 +969,10 @@ Look at earlier answers in this session, `default-directory' and
         (magit-insert-section (code-review-comment-thread-section tid)
           (insert (propertize (format "Thread #%s " tid) 'font-lock-face 'code-review-thread-face)
                   (code-review--propertize-keyword
-                   (or (alist-get 'azdo-thread-status (car cs)) "")))
+                   (or (alist-get 'azdo-thread-status (car cs)) ""))
+                  (if (alist-get 'azdo-new (car cs))
+                      (propertize " NEW" 'font-lock-face 'warning)
+                    ""))
           (magit-insert-heading)
           (dolist (c cs)
             (let ((obj (code-review-comment-section
@@ -971,6 +1322,55 @@ Refuse a description over the 4000 characters Azure DevOps accepts."
 (code-review-azdo--unsupported code-review-send-milestone (_callback) "Milestones")
 (code-review-azdo--unsupported code-review-send-reaction (_context _id _reaction) "Reactions")
 
+(cl-defmethod code-review-get-assignable-users ((pr code-review-azdo-repo))
+  "People and teams of PR's organization, from the cache.
+Each is an alist with `login' (the display name, what completion
+shows), `name' (the unique name), `id' and `team'."
+  (code-review-azdo--refresh-people pr)
+  (or (mapcar (lambda (i)
+                `((login . ,(alist-get 'display-name i))
+                  (name . ,(or (alist-get 'unique-name i)
+                               (if (alist-get 'team i) "team" "")))
+                  (id . ,(alist-get 'id i))
+                  (team . ,(alist-get 'team i))))
+              (code-review-azdo--cache-safely
+                (code-review-azdo-db-identities (code-review-azdo--org pr) t)))
+      (user-error "No people known yet for %s; try again in a moment"
+                  (code-review-azdo--org pr))))
+
+(cl-defmethod code-review-mention-string ((_pr code-review-azdo-repo) user)
+  "Azure DevOps mention of USER: @<id>, which notifies them."
+  (format "@<%s>" (upcase (alist-get 'id user))))
+
+(defun code-review-azdo--add-reviewers (pr ids required)
+  "Add IDS as reviewers of PR, REQUIRED or optional, then reload.
+People already on the PR are skipped, and no `vote' is sent, so a
+PUT never resets the vote of an existing reviewer."
+  (let* ((known (azdo-core-get (oref pr raw-infos) 'azdo 'reviewer-ids))
+         (new (seq-reduce (lambda (acc id)
+                            (if (member-ignore-case id (append known acc)) acc
+                              (append acc (list id))))
+                          ids nil)))
+    (if (null new)
+        (message "Already reviewers of PR #%s" (oref pr number))
+      (code-review-azdo--run-all
+       (mapcar (lambda (id)
+                 (lambda ()
+                   (code-review-azdo--deferred
+                    "PUT" (code-review-azdo--org pr)
+                    (code-review-azdo--pr-path pr (format "/reviewers/%s" id))
+                    :body `((isRequired . ,(if required t :false))))))
+               new)
+       (lambda () (code-review-azdo--reload
+                   (format "Added %d reviewer%s" (length new) (if (cdr new) "s" ""))))
+       "adding reviewers"))))
+
+(cl-defmethod code-review-request-review ((pr code-review-azdo-repo) user-ids _callback)
+  "Add USER-IDS as optional reviewers of PR, then reload.
+The upstream callback is not used: it would replace the reviewers
+shown by the requested ones only."
+  (code-review-azdo--add-reviewers pr user-ids nil))
+
 ;;; Commands
 
 (defun code-review-azdo--current-pr ()
@@ -1066,6 +1466,35 @@ Refuse a description over the 4000 characters Azure DevOps accepts."
                                     (alist-get 'headRefName (oref pr raw-infos)))
        (azdo-core-pr-url org project (oref pr repo) (oref pr number))))))
 
+;;;###autoload
+(defun code-review-azdo-add-reviewer (ids &optional required)
+  "Add people or teams IDS as reviewers of the current PR.
+With a prefix argument, they are REQUIRED reviewers."
+  (interactive
+   (let* ((pr (code-review-azdo--current-pr))
+          (users (code-review-get-assignable-users pr))
+          (cands (mapcar (lambda (u)
+                           (cons (format "%s  %s"
+                                         (code-review-azdo--crm-safe (alist-get 'login u))
+                                         (propertize (code-review-azdo--crm-safe (alist-get 'name u))
+                                                     'face 'completions-annotations))
+                                 (alist-get 'id u)))
+                         users))
+          (choices (completing-read-multiple
+                    (if current-prefix-arg "Required reviewers: " "Reviewers: ")
+                    cands nil t)))
+     (list (mapcar (lambda (c) (cdr (assoc c cands))) choices) current-prefix-arg)))
+  (if ids
+      (code-review-azdo--add-reviewers (code-review-azdo--current-pr) ids required)
+    (user-error "No reviewer chosen")))
+
+;;;###autoload
+(defun code-review-azdo-mark-read ()
+  "Mark the threads of the current PR as read, removing their NEW markers."
+  (interactive)
+  (code-review-azdo--mark-seen (code-review-azdo--current-pr))
+  (code-review-azdo--reload "Threads marked read"))
+
 ;;; Visiting files
 
 (cl-defmethod code-review-local-repo ((pr code-review-azdo-repo))
@@ -1087,6 +1516,17 @@ Refuse a description over the 4000 characters Azure DevOps accepts."
 (defalias 'code-review-azdo-visit-file #'code-review-visit-file)
 (defalias 'code-review-azdo-visit-worktree-file #'code-review-visit-worktree-file)
 
+;;;###autoload
+(defun code-review-azdo-jump-to-new-thread ()
+  "Go to the next thread marked NEW, wrapping around."
+  (interactive)
+  (let ((re "\\_<[A-Z]+ NEW\\_>"))
+    (if-let* ((pos (save-excursion
+                     (or (progn (end-of-line) (re-search-forward re nil t))
+                         (progn (goto-char (point-min)) (re-search-forward re nil t))))))
+        (progn (goto-char pos) (beginning-of-line))
+      (message "No thread marked NEW"))))
+
 ;;; Entry points
 
 (defun code-review-azdo-buffer-name (org project repo id)
@@ -1103,7 +1543,9 @@ Refuse a description over the 4000 characters Azure DevOps accepts."
 (defun code-review-azdo--open (org project repo id &optional directory)
   "Open the review buffer for PR ID of ORG/PROJECT/REPO.
 DIRECTORY is the local clone; it is asked for when unknown.  A PR
-already open is shown as it is; \\[code-review-reload] reloads it."
+already open is shown as it is; \\[code-review-reload] reloads it.
+A PR loaded before is drawn from that load while it is fetched again,
+see `code-review-azdo-open-from-cache'."
   ;; The entry points are autoloaded, so this file can be loaded on its
   ;; own; `code-review' (which requires us) defines the buffer's hooks
   ;; and keymaps.
@@ -1122,11 +1564,15 @@ already open is shown as it is; \\[code-review-reload] reloads it."
         ;; whose buffer-local PR must not be used or replaced.
         (with-current-buffer (code-review-utils--neutral-buffer)
           (let ((default-directory dir)
-                (code-review-section-full-refresh? t))
+                (code-review-section-full-refresh? t)
+                (load (and code-review-azdo-open-from-cache
+                           (code-review-azdo--cache-safely
+                             (code-review-azdo-db-load key id)))))
             (code-review-utils-build-obj
              `((num . ,id) (owner . ,(format "%s/%s" org project)) (repo . ,repo)
                (forge . azdo)))
-            (code-review--build-buffer name)))))))
+            (unless (and load (code-review-azdo--draw-load name load))
+              (code-review--build-buffer name))))))))
 
 (defun code-review-azdo--select-review-h (&rest _)
   "Make the selected review buffer's PR the default one.
@@ -1186,13 +1632,59 @@ Prefers the upstream remote of the current branch, then origin."
 (defconst code-review-azdo--prs-page-size 100
   "Pull requests asked for per page.")
 
+(defun code-review-azdo--plist-key (plist)
+  "Cache key of the repository in PLIST."
+  (code-review-azdo--repo-key (plist-get plist :org) (plist-get plist :project)
+                              (plist-get plist :repo)))
+
 (defun code-review-azdo--search-prs (plist query)
-  "Synchronously search active PRs of the repo in PLIST with extra QUERY."
-  (alist-get 'value
-             (azdo-core-sync-paged
-              (plist-get plist :org) (code-review-azdo--prs-path plist)
-              :page-size code-review-azdo--prs-page-size
-              :query (append code-review-azdo--active-prs-query query))))
+  "Synchronously search active PRs of the repo in PLIST with extra QUERY.
+The results are cached."
+  (let ((prs (alist-get 'value
+                        (azdo-core-sync-paged
+                         (plist-get plist :org) (code-review-azdo--prs-path plist)
+                         :page-size code-review-azdo--prs-page-size
+                         :query (append code-review-azdo--active-prs-query query)))))
+    (code-review-azdo--cache-safely
+      (if query
+          (dolist (pr prs)
+            (code-review-azdo-db-put-pr (code-review-azdo--plist-key plist) pr))
+        (code-review-azdo-db-put-prs (code-review-azdo--plist-key plist) prs)))
+    prs))
+
+(defun code-review-azdo--pr-ids (prs)
+  "Ids of PRS."
+  (mapcar (lambda (p) (alist-get 'pullRequestId p)) prs))
+
+(defun code-review-azdo--refresh-prs (plist cached)
+  "Refresh the cached active PRs of the repo in PLIST in the background.
+CACHED are the PRs shown meanwhile; say when the list changed."
+  (azdo-core-request-paged
+   (plist-get plist :org) (code-review-azdo--prs-path plist)
+   :page-size code-review-azdo--prs-page-size
+   :query code-review-azdo--active-prs-query
+   :then (lambda (data)
+           (let* ((prs (alist-get 'value data))
+                  (old (code-review-azdo--pr-ids cached))
+                  (new (code-review-azdo--pr-ids prs))
+                  (added (length (cl-set-difference new old)))
+                  (gone (length (cl-set-difference old new))))
+             (code-review-azdo--cache-safely
+               (code-review-azdo-db-put-prs (code-review-azdo--plist-key plist) prs))
+             (when (or (> added 0) (> gone 0))
+               (message "Azure DevOps: %s%s%s since the cached list; run the command again to see them"
+                        (if (> added 0) (format "%d new PR%s" added (if (= added 1) "" "s")) "")
+                        (if (and (> added 0) (> gone 0)) ", " "")
+                        (if (> gone 0) (format "%d closed" gone) "")))))
+   :else (lambda (msg) (message "Azure DevOps: could not refresh the PR list: %s" msg))))
+
+(defun code-review-azdo--active-prs (plist)
+  "Active PRs of the repo in PLIST: cached ones at once, refreshed behind."
+  (if-let* ((cached (code-review-azdo--cache-safely
+                      (code-review-azdo-db-prs (code-review-azdo--plist-key plist)))))
+      (progn (code-review-azdo--refresh-prs plist cached)
+             cached)
+    (code-review-azdo--search-prs plist nil)))
 
 (defun code-review-azdo--choose-pr (prs)
   "Let the user pick one of PRS; return its id."
@@ -1217,8 +1709,17 @@ Prefers the upstream remote of the current branch, then origin."
   (interactive)
   (let* ((branch (or (magit-get-current-branch) (user-error "Not on a branch")))
          (plist (cdr (code-review-azdo--repo-here)))
-         (prs (code-review-azdo--search-prs
-               plist `(("searchCriteria.sourceRefName" . ,(concat "refs/heads/" branch))))))
+         (ref (concat "refs/heads/" branch))
+         (cached (code-review-azdo--cache-safely
+                   (code-review-azdo-db-prs (code-review-azdo--plist-key plist) ref)))
+         (prs (if cached
+                  (prog1 cached
+                    (code-review-azdo--refresh-prs
+                     plist (code-review-azdo--cache-safely
+                             (code-review-azdo-db-prs (code-review-azdo--plist-key plist)))))
+                ;; not cached: the PR may be newer than the cache
+                (code-review-azdo--search-prs
+                 plist `(("searchCriteria.sourceRefName" . ,ref))))))
     (pcase prs
       ('nil (user-error "No active pull request for branch %s" branch))
       (`(,p) (code-review-azdo--open (plist-get plist :org) (plist-get plist :project)
@@ -1233,7 +1734,7 @@ Prefers the upstream remote of the current branch, then origin."
   "Pick one of the active pull requests of the current repository and review it."
   (interactive)
   (let* ((plist (cdr (code-review-azdo--repo-here)))
-         (prs (or (code-review-azdo--search-prs plist nil)
+         (prs (or (code-review-azdo--active-prs plist)
                   (user-error "No active pull requests"))))
     (code-review-azdo--open (plist-get plist :org) (plist-get plist :project)
                             (plist-get plist :repo) (code-review-azdo--choose-pr prs)

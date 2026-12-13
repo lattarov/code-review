@@ -323,6 +323,7 @@ For `imenu-default-goto-function', as magit does in its own buffers."
     ("o" "Conversation" code-review-jump-to-conversation)
     ("F" "Files changed" code-review-jump-to-files)]
    [""
+    ("n" "Next thread marked NEW" code-review-azdo-jump-to-new-thread :if code-review--azdo-p)
     ("j" "Imenu" imenu)]])
 
 ;;;###autoload (autoload 'code-review-dispatch "code-review" nil t)
@@ -353,8 +354,10 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
   ["Azure DevOps"
    :if code-review--azdo-p
    [("v" "Vote" code-review-azdo-vote)
-    ("t" "Thread status at point" code-review-set-thread-status)]
-   [("b" "Browse PR / file" code-review-azdo-browse)]])
+    ("t" "Thread status at point" code-review-set-thread-status)
+    ("R" "Add reviewers (C-u: required)" code-review-azdo-add-reviewer)]
+   [("u" "Mark threads read" code-review-azdo-mark-read)
+    ("b" "Browse PR / file" code-review-azdo-browse)]])
 
 (transient-define-prefix code-review-transient-api ()
   "Code Review."
@@ -386,6 +389,8 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
   ["Azure DevOps"
    :if code-review--azdo-p
    ("v" "Vote" code-review-azdo-vote)
+   ("R" "Add reviewers (C-u: required)" code-review-azdo-add-reviewer)
+   ("u" "Mark threads read" code-review-azdo-mark-read)
    ("s s" "Thread status at point" code-review-set-thread-status)
    ("b" "Browse PR / file" code-review-azdo-browse)]
   ["Buffer"
