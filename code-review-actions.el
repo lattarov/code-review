@@ -748,5 +748,89 @@ If a valid ASSIGNEE is provided, use that instead."
 
 (code-review-set-obsolete-fns)
 
+;;;
+;;;; * Visit files
+;;;
+
+;; The review buffer is not a `magit-diff-mode' buffer, so magit's own
+;; visit commands cannot know the compared revisions and fall back to
+;; the working tree, where files of an unchecked-out PR branch do not
+;; exist.  These commands visit the PR's revisions in the local clone.
+
+(defun code-review--diff-line-at-point ()
+  "Return (SIDE . LINE) of the diff line at point.
+SIDE is `left' (old file) on removed lines, `right' otherwise.  On a
+comment inside a hunk, use the diff line the comment is attached to.
+Return nil outside of a hunk."
+  (when-let* ((hunk (code-review-comment--enclosing-section 'hunk))
+              ((slot-boundp hunk 'to-range)))
+    (let ((target (code-review-comment--hunk-target-bol hunk)))
+      (if (< target (oref hunk content))
+          (cons 'right (car (oref hunk to-range)))       ; on the @@ heading
+        (pcase (assq target (code-review-comment--hunk-lines hunk))
+          (`(,_ ,text ,old ,new)
+           (if (string-prefix-p "-" text) (cons 'left old) (cons 'right new))))))))
+
+(defun code-review--file-at-point ()
+  "Path of the diff file at point, relative to the repository root."
+  (or (when-let* ((hunk (code-review-comment--enclosing-section 'hunk))
+                  (v (oref hunk value))
+                  ((consp v)))
+        (alist-get 'path v))
+      (when-let* ((file (code-review-comment--enclosing-section 'file)))
+        (substring-no-properties (oref file value)))
+      (user-error "No diff file at point")))
+
+(defun code-review--base-name (revisions file)
+  "Name in the base of REVISIONS, a cons (BASE . HEAD), of FILE as named in HEAD.
+It differs when the PR renamed FILE.  Runs git in `default-directory'."
+  (or (car (rassoc file (magit-renamed-files (car revisions) (cdr revisions)))) file))
+
+;;;###autoload
+(defun code-review-visit-file (&optional worktree)
+  "Visit the file at point as of the pull request.
+Open the PR head revision of the file (the merge base on removed
+lines) at the line at point.  With WORKTREE (prefix argument), visit
+the working tree file instead when it exists.  Let magit guess when the
+PR's revisions are not known."
+  (interactive "P")
+  (let* ((pr (code-review-db-get-pullreq))
+         (dir (code-review-local-repo pr))
+         (revs (and dir (code-review-revisions pr dir))))
+    (if (not revs)
+        (call-interactively (if worktree #'magit-diff-visit-worktree-file
+                              #'magit-diff-visit-file))
+      (let* ((file (code-review--file-at-point))
+             (side-line (code-review--diff-line-at-point))
+             (default-directory dir)
+             (rev (if (eq (car side-line) 'left) (car revs) (cdr revs)))
+             ;; a deleted file only exists in the base revision
+             (rev (if (and rev (not (eq (car side-line) 'left))
+                           (not (magit-rev-verify (format "%s:%s" rev file))))
+                      (car revs)
+                    rev))
+             ;; in the base revision, a renamed file has its old name
+             (path (if (and rev (equal rev (car revs)))
+                       (code-review--base-name revs file)
+                     file))
+             (buffer (cond
+                      ((and worktree (file-exists-p (expand-file-name file dir)))
+                       (find-file-noselect (expand-file-name file dir)))
+                      (rev (magit-find-file-noselect rev path))
+                      (t (user-error "PR revisions are not available locally; reload with G")))))
+        (when (and worktree (not (buffer-file-name buffer)))
+          (message "%s is not in the working tree; showing the PR revision" file))
+        (pop-to-buffer buffer)
+        (when-let* ((line (cdr side-line)))
+          (widen)
+          (goto-char (point-min))
+          (forward-line (1- line)))))))
+
+;;;###autoload
+(defun code-review-visit-worktree-file ()
+  "Visit the working tree version of the file at point, if it exists."
+  (interactive)
+  (code-review-visit-file t))
+
 (provide 'code-review-actions)
 ;;; code-review-actions.el ends here

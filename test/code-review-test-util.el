@@ -33,10 +33,11 @@
   "Infos of a Github PR with a conversation comment and a diff comment.")
 
 (defun code-review-test-render (&optional infos diff)
-  "Draw the review of a Github PR with INFOS and DIFF; return its buffer."
+  "Draw the review of a Github PR with INFOS and DIFF; return its buffer.
+INFOS come before, and so replace, those of `code-review-test-infos'."
   (code-review-db--pullreq-create
    (code-review-github-repo :owner "o" :repo "r" :number "1"))
-  (code-review-db--pullreq-raw-infos-update (or infos code-review-test-infos))
+  (code-review-db--pullreq-raw-infos-update (append infos code-review-test-infos))
   (code-review-db--pullreq-raw-diff-update (or diff code-review-test-diff))
   (setq code-review-comment-cursor-pos nil)
   (code-review--trigger-hooks code-review-buffer-name)

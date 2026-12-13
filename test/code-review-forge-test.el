@@ -394,5 +394,38 @@
               :to-equal "@bob - <time>\n\n first\n\n@alice - <time>\n\n second\n\n")
       (expect (render 'bitbucket '((comments (nodes)))) :to-equal ""))))
 
+(describe "The PR revisions in a local clone"
+  (it "compares with the target branch of the PR's remote, not origin's"
+    (let* ((dir (file-name-as-directory (make-temp-file "cr-revs" t)))
+           (default-directory dir))
+      (unwind-protect
+          (cl-flet ((git (&rest args)
+                      (with-temp-buffer
+                        (unless (zerop (apply #'process-file "git" nil t nil args))
+                          (error "git %S: %s" args (buffer-string)))
+                        (string-trim (buffer-string)))))
+            (git "init" "-q" "-b" "main")
+            (git "config" "user.email" "t@t")
+            (git "config" "user.name" "t")
+            (git "commit" "-q" "--allow-empty" "-m" "stale")
+            (let ((stale (git "rev-parse" "HEAD")))
+              (git "commit" "-q" "--allow-empty" "-m" "base")
+              (let ((base (git "rev-parse" "HEAD")))
+                (git "commit" "-q" "--allow-empty" "-m" "head")
+                (let ((head (git "rev-parse" "HEAD")))
+                  (git "remote" "add" "origin" "https://example.com/me/fork.git")
+                  (git "remote" "add" "upstream" "git@example.com:o/r.git")
+                  (git "update-ref" "refs/remotes/origin/main" stale)
+                  (git "update-ref" "refs/remotes/upstream/main" base)
+                  (let ((pr (code-review-forge-test--pr
+                             'github `((headRefOid . ,head) (baseRefName . "main")))))
+                    (expect (code-review-revisions pr dir) :to-equal (cons base head)))
+                  ;; no remote matches: origin, as before
+                  (git "remote" "set-url" "upstream" "git@example.com:x/y.git")
+                  (let ((pr (code-review-forge-test--pr
+                             'github `((headRefOid . ,head) (baseRefName . "main")))))
+                    (expect (code-review-revisions pr dir) :to-equal (cons stale head)))))))
+        (delete-directory dir t)))))
+
 (provide 'code-review-forge-test)
 ;;; code-review-forge-test.el ends here

@@ -27,6 +27,9 @@
 ;;
 ;;; Code:
 
+(require 'a)
+(require 'magit-git)
+
 (cl-defgeneric code-review-pullreq-infos (obj fallback? callback)
   "Return infos Pull Request from a OBJ, use FALLBACK? to minimal query, run CALLBACK.")
 
@@ -115,6 +118,48 @@ comments) and `promote-comment-to-issue'.")
 (cl-defmethod code-review-supports-p (_obj _feature)
   "Nothing is supported by default."
   nil)
+
+(cl-defgeneric code-review-local-repo (obj)
+  "Return the directory of the local clone of OBJ's repository, or nil.")
+
+(cl-defmethod code-review-local-repo (_obj)
+  "The repository of the current directory."
+  (magit-toplevel))
+
+(cl-defgeneric code-review-revisions (obj dir)
+  "Return the (BASE . HEAD) commits of OBJ's PR in the repository at DIR.
+BASE is the merge base.  Return nil when they are not known.")
+
+(defun code-review--pr-remote (owner repo)
+  "Remote of the current repository whose URL points at OWNER/REPO.
+Fall back to `origin', then to the upstream remote of the current branch."
+  (let ((re (concat "[/:]" (regexp-quote owner) "/" (regexp-quote repo)
+                    "\\(?:\\.git\\)?/?\\'"))
+        (remotes (magit-list-remotes)))
+    (or (let ((case-fold-search t))
+          (seq-find (lambda (r)
+                      (when-let* ((url (magit-get "remote" r "url")))
+                        (string-match-p re url)))
+                    remotes))
+        (car (member "origin" remotes))
+        (magit-get-upstream-remote))))
+
+(cl-defmethod code-review-revisions (obj dir)
+  "Compare the head commit in OBJ's infos with its target branch in DIR.
+The target branch is taken from the remote of OBJ's repository, else
+from the local branch of that name."
+  (let* ((infos (oref obj raw-infos))
+         (head (or (a-get infos 'headRefOid)
+                   (a-get-in infos (list 'headRef 'target 'oid))))
+         (branch (a-get infos 'baseRefName))
+         (default-directory dir)
+         (remote (and head branch
+                      (code-review--pr-remote (oref obj owner) (oref obj repo))))
+         (target (and head branch
+                      (or (and remote (magit-rev-verify (concat remote "/" branch)))
+                          (magit-rev-verify branch)))))
+    (when (and target (magit-commit-p head))
+      (cons (magit-git-string "merge-base" target head) head))))
 
 (cl-defgeneric code-review-request-review (obj user-ids callback)
   "Request for OBJ a list of USER-IDS to review a PR and call CALLBACK afterward.")

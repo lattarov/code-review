@@ -158,6 +158,7 @@ OUTDATED."
    ("s t" "Title" code-review-set-title)
    ("s d" "Description" code-review-set-description)]
   ["Buffer"
+   ("f" "Visit file at point (PR revision)" code-review-visit-file)
    ("G" "Full reload" code-review-reload)
    ("q" "Quit" transient-quit-one)])
 
@@ -169,6 +170,13 @@ OUTDATED."
     (define-key map (kbd "C-c RET") 'code-review-submit-single-diff-comment-at-point)
     (define-key map (kbd "C-c C-s") 'code-review-comment-code-suggestion)
     (define-key map (kbd "G") 'code-review-reload)
+    ;; magit's visit commands only know the working tree here; visit the
+    ;; reviewed revisions instead
+    (define-key map [remap magit-diff-visit-file] 'code-review-visit-file)
+    (define-key map [remap magit-diff-visit-file-other-window] 'code-review-visit-file)
+    (define-key map [remap magit-diff-visit-file-other-frame] 'code-review-visit-file)
+    (define-key map [remap magit-diff-visit-worktree-file] 'code-review-visit-worktree-file)
+    (define-key map [remap magit-diff-visit-worktree-file-other-window] 'code-review-visit-worktree-file)
     (set-keymap-parent map magit-section-mode-map)
     map))
 
