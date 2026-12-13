@@ -28,8 +28,7 @@
     (if callback (funcall callback answer nil nil nil) answer)))
 
 (describe "A Bitbucket review"
-  (after-each (delete-other-windows))
-  (it "opens"
+  (before-each
     (spy-on 'ghub-request :and-call-fake #'code-review-bitbucket-test--respond)
     (spy-on 'prin1)
     (spy-on 'message)
@@ -40,7 +39,9 @@
           (end (+ (float-time) 5)))
       (code-review--build-buffer)
       (while (and (not (get-buffer code-review-buffer-name)) (< (float-time) end))
-        (accept-process-output nil 0.01)))
+        (accept-process-output nil 0.01))))
+  (after-each (delete-other-windows))
+  (it "opens"
     (expect (get-buffer code-review-buffer-name) :to-be-truthy)
     (with-current-buffer code-review-buffer-name
       (let ((text (buffer-substring-no-properties (point-min) (point-max))))
@@ -50,7 +51,24 @@
     ;; no second round of requests for a fallback Bitbucket does not have
     (expect (seq-count (lambda (call) (string-match-p "/comments" (nth 1 (spy-context-args call))))
                        (spy-calls-all 'ghub-request))
-            :to-be 1)))
+            :to-be 1))
+  (it "sends comments on added and removed lines"
+    (let ((review (code-review-submit-bitbucket-review)) done)
+      (spy-on 'sit-for)
+      (oset review pr (code-review-db-get-pullreq))
+      (oset review state "COMMENT")
+      (oset review local-comments
+            (list (code-review-submit-local-coment
+                   :path "src/a.c" :position 3 :body "too loud" :line-type "ADDED")
+                  (code-review-submit-local-coment
+                   :path "src/a.c" :position 2 :body "keep it" :line-type "REMOVED")))
+      (spy-calls-reset 'ghub-request)
+      (code-review-send-review review (lambda () (setq done t)))
+      (expect done :to-be t)
+      (expect (mapcar (lambda (args) (plist-get (nthcdr 3 args) :payload))
+                      (spy-calls-all-args 'ghub-request))
+              :to-equal '(((content (raw . "too loud")) (inline (path . "src/a.c") (to . 2)))
+                          ((content (raw . "keep it")) (inline (path . "src/a.c") (from . 2))))))))
 
 (provide 'code-review-bitbucket-test)
 ;;; code-review-bitbucket-test.el ends here

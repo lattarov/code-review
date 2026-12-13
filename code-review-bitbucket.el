@@ -225,7 +225,7 @@ There is no minimal query to fall back to: FALLBACK? answers nil."
                     nil nil 'equal)))
     (pcase (oref comment line-type)
       ("ADDED"
-       `((path . ,(oref c path))
+       `((path . ,(oref comment path))
          (to . ,(code-review-parse-hunk-line-pos
                  mapping
                  `((added . t)
