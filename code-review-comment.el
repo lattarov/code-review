@@ -28,6 +28,8 @@
 ;;
 ;;; Code:
 
+(require 'cl-lib)
+(require 'map)
 (require 'code-review-section)
 (require 'code-review-utils)
 (require 'markdown-mode)
@@ -124,6 +126,110 @@ For internal usage only.")
 (defvar code-review-comment--window-config nil
   "Window configuration to restore when the edit buffer is closed.")
 
+(defcustom code-review-comment-context-lines '(8 . 3)
+  "Diff lines shown above the edit buffer of a diff comment.
+A cons (BEFORE . AFTER) of lines kept around the commented line."
+  :group 'code-review
+  :type '(cons (natnum :tag "Before") (natnum :tag "After")))
+
+(defvar code-review-comment--context-buffer-name "*Code Review Context*"
+  "Name of the read-only buffer showing the commented diff lines.")
+
+(defvar code-review-comment--pending-context nil
+  "Diff context for the next edit buffer, shown by `code-review-comment--display'.
+See `code-review-comment--diff-context' for its form.")
+
+(defun code-review-comment--enclosing-section (type &optional section)
+  "Return the innermost section of TYPE containing SECTION or point."
+  (let ((s (or section (magit-current-section))))
+    (while (and s (not (eq (oref s type) type)))
+      (setq s (oref s parent)))
+    s))
+
+(defun code-review-comment--hunk-target-bol (hunk)
+  "Beginning of the diff line of HUNK at point.
+On a comment inside HUNK, the diff line the comment is attached to.
+Before the first diff line (on the @@ heading), a position before
+the content of HUNK."
+  (save-excursion
+    (while (and (not (eq (magit-section-at) hunk))
+                (> (point) (oref hunk content)))
+      (forward-line -1))
+    (pos-bol)))
+
+(defun code-review-comment--hunk-lines (hunk)
+  "Diff lines of HUNK, comments excluded, as (BOL TEXT OLD NEW).
+OLD and NEW are the line numbers in the old and new file, nil on the
+side a line does not exist or when HUNK has no ranges."
+  (let ((old (and (slot-boundp hunk 'from-range) (car-safe (oref hunk from-range))))
+        (new (and (slot-boundp hunk 'to-range) (car-safe (oref hunk to-range))))
+        lines)
+    (save-excursion
+      (goto-char (oref hunk content))
+      (while (< (point) (oref hunk end))
+        (when (eq (magit-section-at) hunk)
+          (let ((c (char-after)))
+            (push (list (pos-bol)
+                        (buffer-substring-no-properties (pos-bol) (pos-eol))
+                        (and old (not (eq c ?+)) old)
+                        (and new (not (eq c ?-)) new))
+                  lines)
+            (pcase c
+              (?\s (when old (cl-incf old)) (when new (cl-incf new)))
+              (?- (when old (cl-incf old)))
+              (?+ (when new (cl-incf new))))))
+        (forward-line)))
+    (nreverse lines)))
+
+(defun code-review-comment--diff-context ()
+  "Return the diff lines around the line commented at point.
+The value is a plist (:path PATH :lines LINES :target INDEX), LINES
+being the hunk's diff lines (comments excluded) and INDEX the position
+of the commented line in it.  Point may be on a diff line or on a
+comment attached to one.  Return nil outside of a hunk."
+  (when-let* ((hunk (code-review-comment--enclosing-section 'hunk))
+              ((oref hunk content))
+              (target (code-review-comment--hunk-target-bol hunk))
+              (lines (code-review-comment--hunk-lines hunk))
+              (index (cl-position target lines :key #'car)))
+    (list :path (ignore-errors (alist-get 'path (oref hunk value)))
+          :lines (mapcar #'cadr lines)
+          :target index)))
+
+(defun code-review-comment--context-buffer (context)
+  "Fill and return the context buffer for CONTEXT."
+  (pcase-let* (((map :path :lines :target) context)
+               (`(,before . ,after) code-review-comment-context-lines)
+               (from (max 0 (- target before)))
+               (to (min (length lines) (+ target after 1)))
+               (buffer (get-buffer-create code-review-comment--context-buffer-name)))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (cl-loop for i from from below to
+                 for line = (nth i lines)
+                 for face = (pcase (and (> (length line) 0) (aref line 0))
+                              (?+ 'magit-diff-added)
+                              (?- 'magit-diff-removed)
+                              (_ 'magit-diff-context))
+                 do (insert (propertize (if (= i target) "> " "  ")
+                                        'face (if (= i target) 'warning 'shadow))
+                            (propertize line 'face (if (= i target)
+                                                       (pcase face
+                                                         ('magit-diff-added 'magit-diff-added-highlight)
+                                                         ('magit-diff-removed 'magit-diff-removed-highlight)
+                                                         (_ 'magit-diff-context-highlight))
+                                                     face))
+                            "\n"))
+        (when (> (buffer-size) 0) (delete-char -1)))
+      (special-mode)
+      (setq-local truncate-lines t)
+      (setq header-line-format
+            (concat (propertize "Commenting on " 'face 'shadow)
+                    (propertize (or path "this diff") 'face 'magit-filename)
+                    (propertize "  (the line marked >)" 'face 'shadow))))
+    buffer))
+
 (defun code-review-comment--display (buffer)
   "Show BUFFER alone in the selected frame.
 The window layout is restored by `code-review-comment--close'.
@@ -137,14 +243,30 @@ not shrink the buffer into a side window."
                (eq (get-buffer-window buffer) (selected-window)))
     (setq code-review-comment--window-config (current-window-configuration)))
   (when (window-minibuffer-p) (select-window (get-mru-window nil nil t)))
-  (switch-to-buffer buffer)
-  (delete-other-windows (get-buffer-window buffer)))
+  (let ((context code-review-comment--pending-context))
+    (setq code-review-comment--pending-context nil)
+    (switch-to-buffer buffer)
+    (delete-other-windows (get-buffer-window buffer))
+    (when context
+      (let* ((ctx (code-review-comment--context-buffer context))
+             (height (max window-min-height
+                          (min (+ 2 (with-current-buffer ctx (count-lines (point-min) (point-max))))
+                               (/ (window-total-height) 3))))
+             ;; A frame too small to split simply gets no context pane.
+             (window (ignore-errors (split-window (selected-window) (- height) 'above))))
+        (when window
+          (set-window-buffer window ctx)
+          (set-window-dedicated-p window t)
+          (set-window-parameter window 'no-other-window t))))))
 
 (defun code-review-comment--close (&optional buffer)
   "Kill BUFFER (default: the current one) and restore the window layout.
 Never deletes a frame, so it is safe in an emacsclient frame."
   (let ((config code-review-comment--window-config))
-    (setq code-review-comment--window-config nil)
+    (setq code-review-comment--window-config nil
+          code-review-comment--pending-context nil)
+    (when-let* ((ctx (get-buffer code-review-comment--context-buffer-name)))
+      (kill-buffer ctx))
     (when (buffer-live-p (or buffer (current-buffer)))
       (let ((kill-buffer-query-functions nil))
         (kill-buffer (or buffer (current-buffer)))))
@@ -303,10 +425,13 @@ Inform if a SUGGESTION-CODE? is being proposed."
     (with-current-buffer (get-buffer code-review-buffer-name)
       (setq code-review-comment-cursor-pos (point)
             code-review-comment-suggestion? suggestion-code?)
-      (with-slots (value) section
-        (if (code-review-reactions-section-p section)
-            (code-review-reactions-reaction-at-point)
-          (code-review-comment-handler-add-or-edit value))))))
+      ;; Bound, not set: a handler that opens no editor must not leave it
+      ;; behind for the next one.
+      (let ((code-review-comment--pending-context (code-review-comment--diff-context)))
+        (with-slots (value) section
+          (if (code-review-reactions-section-p section)
+              (code-review-reactions-reaction-at-point)
+            (code-review-comment-handler-add-or-edit value)))))))
 
 ;;; handlers COMMIT
 

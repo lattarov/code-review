@@ -92,5 +92,66 @@
       (expect (length (window-list)) :to-equal 2)
       (expect (window-buffer (selected-window)) :to-be review))))
 
+(defun code-review-editor-test--goto (regexp)
+  "Go to the first match of REGEXP in the current buffer."
+  (goto-char (point-min))
+  (re-search-forward regexp))
+
+(describe "The commented diff lines"
+  (before-each
+    (delete-other-windows)
+    (let ((code-review-new-buffer-window-strategy #'switch-to-buffer))
+      (code-review-test-render)))
+  (after-each
+    (code-review-comment-reset-global-vars)
+    (code-review-test-clean-up))
+  (it "are those around the line at point"
+    (with-current-buffer code-review-buffer-name
+      (code-review-editor-test--goto "^-two")
+      (let ((ctx (code-review-comment--diff-context)))
+        (expect (plist-get ctx :path) :to-equal "src/a.c")
+        (expect (plist-get ctx :lines) :to-equal '(" one" "-two" "+TWO" " three"))
+        (expect (plist-get ctx :target) :to-be 1))))
+  (it "are those of the commented line on a comment"
+    (with-current-buffer code-review-buffer-name
+      (code-review-editor-test--goto "Reviewed by @bob")
+      (let ((ctx (code-review-comment--diff-context)))
+        (expect (plist-get ctx :path) :to-equal "src/a.c")
+        (expect (nth (plist-get ctx :target) (plist-get ctx :lines)) :to-equal "+TWO"))))
+  (it "are missing outside of the diff"
+    (with-current-buffer code-review-buffer-name
+      (goto-char (point-min))
+      (expect (code-review-comment--diff-context) :to-be nil)))
+  (it "show above the editor"
+    (let ((review (get-buffer code-review-buffer-name)))
+      (split-window-right)
+      (set-buffer review)
+      (code-review-editor-test--goto "^\\+ten and")
+      (code-review-comment-add-or-edit)
+      (set-buffer (window-buffer (selected-window)))
+      (expect (buffer-name) :to-equal code-review-comment-buffer-name)
+      (expect (eval (cadr header-line-format) t) :to-match "C-c C-c add the comment to your review")
+      (let ((ctx-window (seq-find (lambda (w) (equal (buffer-name (window-buffer w))
+                                                     code-review-comment--context-buffer-name))
+                                  (window-list))))
+        (expect (length (window-list)) :to-equal 2)
+        (expect ctx-window :to-be-truthy)
+        (expect (window-dedicated-p ctx-window) :to-be-truthy)
+        (expect (with-current-buffer (window-buffer ctx-window) (buffer-string))
+                :to-equal "   ten\n> +ten and a half\n   eleven")
+        (expect (with-current-buffer (window-buffer ctx-window) header-line-format)
+                :to-match "src/a.c"))
+      (code-review-comment-quit)
+      (expect (get-buffer code-review-comment--context-buffer-name) :to-be nil)
+      (expect (length (window-list)) :to-equal 2)
+      (expect (window-buffer (selected-window)) :to-be review)))
+  (it "do not carry over to the next editor"
+    (with-current-buffer code-review-buffer-name
+      (code-review-editor-test--goto "^\\+TWO")
+      ;; a handler that opens no editor
+      (spy-on 'code-review-comment-handler-add-or-edit)
+      (code-review-comment-add-or-edit)
+      (expect code-review-comment--pending-context :to-be nil))))
+
 (provide 'code-review-editor-test)
 ;;; code-review-editor-test.el ends here
