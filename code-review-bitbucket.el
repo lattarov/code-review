@@ -241,7 +241,7 @@ There is no minimal query to fall back to: FALLBACK? answers nil."
          (from . ,(a-get
                    (code-review-parse-hunk-line-pos
                     mapping
-                    `((deleted . t)
+                    `((normal . t)
                       (line-pos . ,(oref comment position))))
                    'old-line)))))))
 
