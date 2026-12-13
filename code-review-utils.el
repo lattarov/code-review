@@ -254,13 +254,25 @@ using COMMENTS."
 
 ;;; URL PARSE
 
+(declare-function azdo-core-parse-url "code-review-azdo")
+(declare-function code-review-azdo-local-repo "code-review-azdo")
+(declare-function code-review-azdo-repo "code-review-azdo")
+
 (defun code-review-utils-pr-from-url (url)
   "Extract a pr alist from a pull request URL."
-  (let* ((http-or-https (lambda (url) (if (member url ghub-insecure-hosts) "http://%s" "https://%s")))
+  (let* ((azdo (and (fboundp 'azdo-core-parse-url)
+                    (azdo-core-parse-url url)))
+         (http-or-https (lambda (url) (if (member url ghub-insecure-hosts) "http://%s" "https://%s")))
 	 (gitlab-http (funcall http-or-https code-review-gitlab-base-url))
 	 (github-http (funcall http-or-https code-review-github-base-url))
 	 (bitbucket-http (funcall http-or-https code-review-bitbucket-base-url)))
     (cond
+     ((plist-get azdo :id)
+      (a-alist 'num (plist-get azdo :id)
+               'repo (plist-get azdo :repo)
+               'owner (format "%s/%s" (plist-get azdo :org) (plist-get azdo :project))
+               'forge 'azdo
+               'url url))
      ((string-prefix-p (format gitlab-http code-review-gitlab-base-url) url)
       (save-match-data
 	(and (string-match (format (concat gitlab-http "/\\([^/]*\\)/\\(.*\\)/-/merge_requests/\\([0-9]+\\)")
@@ -311,6 +323,13 @@ using COMMENTS."
        (code-review-bitbucket-repo :owner .owner
                                    :repo .repo
                                    :number .num)))
+     ((equal .forge 'azdo)
+      (pcase-let ((`(,org ,project) (split-string .owner "/")))
+        (code-review-azdo-local-repo org project .repo))
+      (code-review-db--pullreq-create
+       (code-review-azdo-repo :owner .owner
+                              :repo .repo
+                              :number .num)))
      (t
       (error "Forge not supported")))))
 

@@ -8,7 +8,7 @@
 ;; Version: 0.0.7
 ;; Keywords: git, tools, vc
 ;; Homepage: https://github.com/wandersoncferreira/code-review
-;; Package-Requires: ((emacs "29.1") (closql "1.2.0") (magit "4.6.0") (transient "0.3.7") (a "1.0.0") (ghub "3.5.1") (uuidgen "1.2") (deferred "0.5.1") (markdown-mode "2.4") (forge "0.3.0") (emojify "1.2"))
+;; Package-Requires: ((emacs "31.1") (closql "1.2.0") (magit "4.6.0") (transient "0.3.7") (a "1.0.0") (ghub "3.5.1") (uuidgen "1.2") (deferred "0.5.1") (markdown-mode "2.6") (plz "0.9") (azdo-core "0.1") (forge "0.3.0") (emojify "1.2"))
 
 ;; This file is not part of GNU Emacs
 
@@ -44,6 +44,7 @@
 (require 'code-review-interfaces)
 (require 'code-review-faces)
 (require 'code-review-actions)
+(require 'code-review-azdo)
 
 (defgroup code-review nil
   "Code Review tool for VC forges."
@@ -70,6 +71,7 @@
 
 (defcustom code-review-sections-hook
   '(code-review-section-insert-headers
+    code-review-azdo-section-insert-status
     code-review-section-insert-commits
     code-review-section-insert-pr-description
     code-review-section-insert-feedback-heading
@@ -129,9 +131,11 @@ keeps its own PR and buffer name, which must not be used."
 (defun code-review-start (url)
   "Start review given PR URL."
   (interactive "sURL to review: ")
-  (let ((build (lambda () (code-review-utils-build-obj-from-url url))))
+  (if (plist-get (azdo-core-parse-url url) :id)
+      (code-review-azdo-start url)
     (code-review-auth-source-debug)
-    (code-review--open-shared build)))
+    (code-review--open-shared
+     (lambda () (code-review-utils-build-obj-from-url url)))))
 
 ;;; Commit buffer
 
@@ -185,11 +189,16 @@ With a prefix argument, compare the base with the WORKTREE file."
      (interactive)
      (code-review--goto-section-type ',type ,what)))
 
+(code-review--define-jump status code-review-azdo-status-section "Status")
 (code-review--define-jump commits code-review-commits-header-section "Commits")
 (code-review--define-jump description code-review-description-section "Description")
 (code-review--define-jump feedback code-review-feedback-section "Your Review Feedback")
 (code-review--define-jump conversation code-review-comment-header-section "Conversation")
 (code-review--define-jump files code-review-files-report-section "Files changed")
+
+(defun code-review--azdo-p ()
+  "Non-nil when the current review is an Azure DevOps PR."
+  (ignore-errors (code-review-azdo-repo-p (code-review-db-get-pullreq))))
 
 ;;; Folding
 
@@ -237,7 +246,8 @@ Each changed file shows as one line.  Like vim's zM."
 ;;; Imenu
 
 (defconst code-review--imenu-sections
-  '((code-review-commits-header-section . "Commits")
+  '((code-review-azdo-status-section . "Status")
+    (code-review-commits-header-section . "Commits")
     (code-review-description-section . "Description")
     (code-review-feedback-section . "Your review feedback")
     (code-review-comment-header-section . "Conversation")
@@ -306,6 +316,7 @@ For `imenu-default-goto-function', as magit does in its own buffers."
 (transient-define-prefix code-review-jump ()
   "In a review buffer, jump to a section, like `magit-status-jump'."
   [["Jump to"
+    ("s" "Status" code-review-jump-to-status :if code-review--azdo-p)
     ("c" "Commits" code-review-jump-to-commits)
     ("d" "Description" code-review-jump-to-description)
     ("f" "Your review feedback" code-review-jump-to-feedback)
@@ -338,7 +349,12 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
    ["Buffer"
     ("G" "Reload" code-review-reload)
     ("q" "Quit" code-review-quit)
-    ("H" "Section info" magit-describe-section)]])
+    ("H" "Section info" magit-describe-section)]]
+  ["Azure DevOps"
+   :if code-review--azdo-p
+   [("v" "Vote" code-review-azdo-vote)
+    ("t" "Thread status at point" code-review-set-thread-status)]
+   [("b" "Browse PR / file" code-review-azdo-browse)]])
 
 (transient-define-prefix code-review-transient-api ()
   "Code Review."
@@ -365,7 +381,13 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
    ("s m" "Milestone" code-review-set-milestone)
    ("s l" "Labels" code-review-set-label)
    ("s t" "Title" code-review-set-title)
-   ("s d" "Description" code-review-set-description)]
+   ("s d" "Description" code-review-set-description)
+   ("s e" "Edit posted comment at point" code-review-comment-edit-remote)]
+  ["Azure DevOps"
+   :if code-review--azdo-p
+   ("v" "Vote" code-review-azdo-vote)
+   ("s s" "Thread status at point" code-review-set-thread-status)
+   ("b" "Browse PR / file" code-review-azdo-browse)]
   ["Buffer"
    ("f" "Visit file at point (PR revision)" code-review-visit-file)
    ("G" "Full reload" code-review-reload)

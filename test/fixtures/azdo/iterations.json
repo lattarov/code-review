@@ -1,0 +1,5 @@
+{"count": 2, "value": [
+ {"id": 1, "createdDate": "2026-12-01T09:00:00Z", "reason": "create", "author": {"displayName": "Alice Author"},
+  "sourceRefCommit": {"commitId": "aaaa"}},
+ {"id": 2, "createdDate": "2026-12-03T09:00:00Z", "reason": "push", "author": {"displayName": "Alice Author"},
+  "sourceRefCommit": {"commitId": "2222222222222222222222222222222222222222"}}]}

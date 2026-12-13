@@ -576,7 +576,11 @@ Inform if a SUGGESTION-CODE? is being proposed."
                                 (buffer-substring-no-properties (point-min) (point-max))))))
              (pr (code-review-db-get-pullreq)))
 
-        ;; once the editor is closed, a failed update would lose the text
+        ;; Checked while the editor still holds the text, and the text
+        ;; kept in the kill ring: once it is closed, a failed update would
+        ;; lose what was written.
+        (when code-review-comment-description?
+          (code-review-check-description pr comment-text))
         (when (or code-review-comment-description? code-review-comment-title?)
           (kill-new comment-text))
 
@@ -651,6 +655,74 @@ Inform if a SUGGESTION-CODE? is being proposed."
                  code-review-comment-suggestion-msg
                code-review-comment-buffer-msg))
             (code-review-comment-reset-global-vars)))))))
+
+;;; Edit a comment that was already posted
+
+(defvar-local code-review-comment--remote-edit nil
+  "Plist (:pr PR :id ID :buffer REVIEW-BUFFER) of the posted comment being edited.")
+
+(defvar-keymap code-review-comment-remote-edit-mode-map
+  :doc "Keymap of `code-review-comment-remote-edit-mode'."
+  "C-c C-c" #'code-review-comment-remote-edit-commit
+  "C-c C-k" #'code-review-comment-remote-edit-abort)
+
+(define-minor-mode code-review-comment-remote-edit-mode
+  "Minor mode to edit a comment already posted to the forge.
+\\<code-review-comment-remote-edit-mode-map>\
+Send with \\[code-review-comment-remote-edit-commit], abort with \
+\\[code-review-comment-remote-edit-abort]."
+  :lighter " CR-Edit")
+
+;;;###autoload
+(defun code-review-comment-edit-remote ()
+  "Edit the posted comment at point and send the new text to the forge."
+  (interactive)
+  (let* ((section (magit-current-section))
+         (value (and section (oref section value)))
+         (id (and (eieio-object-p value) (slot-exists-p value 'id)
+                  (slot-boundp value 'id) (oref value id)))
+         (pr (code-review-db-get-pullreq)))
+    (unless id
+      (user-error "No posted comment at point"))
+    (let ((body (code-review-comment-raw-body pr id))
+          (review-buffer (current-buffer))
+          (buffer (get-buffer-create "*Code Review Edit Comment*")))
+      (setq code-review-comment-cursor-pos (point))
+      (with-current-buffer buffer
+        (erase-buffer)
+        (insert body)
+        (goto-char (point-min))
+        (gfm-mode)
+        (code-review-comment-remote-edit-mode)
+        (setq code-review-comment--remote-edit
+              (list :pr pr :id id :buffer review-buffer))
+        (setq header-line-format
+              (substitute-command-keys
+               "\\<code-review-comment-remote-edit-mode-map>\\[code-review-comment-remote-edit-commit] update the posted comment   \\[code-review-comment-remote-edit-abort] cancel")))
+      (code-review-comment--display buffer))))
+
+(defun code-review-comment-remote-edit-abort ()
+  "Abort editing a posted comment."
+  (interactive)
+  (code-review-comment--close))
+
+(defun code-review-comment-remote-edit-commit ()
+  "Send the edited comment to the forge."
+  (interactive)
+  (let ((state code-review-comment--remote-edit)
+        (body (string-trim (buffer-substring-no-properties (point-min) (point-max)))))
+    (when (string-empty-p body)
+      (user-error "Empty comment; use C-c C-k to abort"))
+    ;; the editor is closed before the request: keep the text in case
+    ;; the update fails
+    (kill-new body)
+    (message "Updating the comment (your text is also in the kill ring)...")
+    (code-review-comment--close)
+    (code-review-update-comment
+     (plist-get state :pr) (plist-get state :id) body
+     (lambda (&rest _)
+       (let ((code-review-section-full-refresh? t))
+         (code-review--build-buffer code-review-buffer-name nil "Comment updated"))))))
 
 ;;; ----
 

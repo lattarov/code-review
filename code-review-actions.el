@@ -330,7 +330,8 @@ name must neither be used nor replaced."
                                           (saved-at (match-string 4 choice)))
                                       (and (string-equal (oref o owner) owner)
                                            (string-equal (oref o repo) repo)
-                                           (string-equal (oref o number) number)
+                                           ;; Azure DevOps stores the number as an integer
+                                           (string-equal (format "%s" (oref o number)) number)
                                            (string-equal (oref o saved-at) saved-at))))))
                            objs))))
     (code-review--show-stored-pr obj-chosen)))
@@ -624,6 +625,12 @@ If a valid ASSIGNEE is provided, use that instead."
                             (string-trim))))
             (code-review-request-reviews login)))
       (message "Not supported in %s yet." (code-review-forge-name pr)))))
+
+;;;###autoload
+(defun code-review-set-thread-status ()
+  "Set the status of the comment thread at point, where the forge has one."
+  (interactive)
+  (code-review-set-thread-status-at-point (code-review-db-get-pullreq)))
 
 ;;;###autoload
 (defun code-review-toggle-display-all-comments ()

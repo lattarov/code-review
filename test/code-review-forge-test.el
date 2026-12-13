@@ -1,20 +1,26 @@
 ;;; code-review-forge-test.el --- What each forge does today -*- lexical-binding: t; -*-
 ;;; Commentary:
-;; Characterization specs: they pin down how GitHub, GitLab and
-;; Bitbucket differ in what users get.  Network calls are mocked at the
-;; `code-review-diff-deferred' / `code-review-infos-deferred' boundary and
-;; at `code-review-send-review' and friends.
+;; Characterization specs: they pin down how GitHub, GitLab, Bitbucket and
+;; Azure DevOps differ in the places where code asks which forge a PR lives
+;; in (the `code-review-<forge>-repo-p' tests), so those places can be
+;; restructured without changing what users get.  Network calls are mocked
+;; at the `code-review-diff-deferred' / `code-review-infos-deferred' boundary
+;; and at `code-review-send-review' and friends.
 ;;; Code:
 
 (require 'buttercup)
 (require 'code-review)
+(require 'code-review-azdo)
+
+(defconst code-review-forge-test--forges '(github gitlab bitbucket azdo))
 
 (defun code-review-forge-test--pr (forge &optional infos)
   "An in-memory PR of FORGE (a symbol), with raw-infos INFOS."
   (let ((pr (pcase forge
               ('github (code-review-github-repo :owner "o" :repo "r" :number "1"))
               ('gitlab (code-review-gitlab-repo :owner "o" :repo "r" :number "1"))
-              ('bitbucket (code-review-bitbucket-repo :owner "o" :repo "r" :number "1")))))
+              ('bitbucket (code-review-bitbucket-repo :owner "o" :repo "r" :number "1"))
+              ('azdo (code-review-azdo-repo :owner "o/p" :repo "r" :number 1)))))
     (oset pr title "Title")
     (when infos (oset pr raw-infos infos))
     pr))
@@ -41,15 +47,18 @@
 ;;; Detection
 
 (describe "Building the PR object of a forge"
+  (before-each
+    (spy-on 'code-review-azdo-local-repo :and-return-value "/tmp/"))
   (dolist (case '((github code-review-github-repo-p "o" "r")
                   (gitlab code-review-gitlab-repo-p "o" "r")
-                  (bitbucket code-review-bitbucket-repo-p "o" "r")))
+                  (bitbucket code-review-bitbucket-repo-p "o" "r")
+                  (azdo code-review-azdo-repo-p "o/p" "r")))
     (it (format "creates a %s repo" (car case))
       (code-review-utils-build-obj
        `((forge . ,(car case)) (owner . ,(nth 2 case)) (repo . ,(nth 3 case)) (num . "7")))
       (let ((pr (code-review-db-get-pullreq)))
         (dolist (p '(code-review-github-repo-p code-review-gitlab-repo-p
-                     code-review-bitbucket-repo-p))
+                     code-review-bitbucket-repo-p code-review-azdo-repo-p))
           (expect (funcall p pr) :to-equal (eq p (nth 1 case))))
         (expect (oref pr owner) :to-equal (nth 2 case))
         (expect (oref pr repo) :to-equal (nth 3 case)))))
@@ -65,6 +74,8 @@
                                                            promote-comment-to-issue))
                   (gitlab "Gitlab" code-review-submit-gitlab-review-p code-review-submit-gitlab-replies-p
                           (comment-review-without-feedback title))
+                  (azdo "Azure DevOps" code-review-submit-azdo-review-p code-review-submit-azdo-replies-p
+                        (comment-review-without-feedback title suggestion))
                   (bitbucket "Bitbucket" code-review-submit-bitbucket-review-p
                              code-review-submit-bitbucket-replies-p
                              ())))
@@ -87,7 +98,8 @@
 (describe "The review and replies objects"
   (dolist (case '((github code-review-submit-github-review-p code-review-submit-github-replies-p)
                   (gitlab code-review-submit-gitlab-review-p code-review-submit-gitlab-replies-p)
-                  (bitbucket code-review-submit-bitbucket-review-p code-review-submit-bitbucket-replies-p)))
+                  (bitbucket code-review-submit-bitbucket-review-p code-review-submit-bitbucket-replies-p)
+                  (azdo code-review-submit-azdo-review-p code-review-submit-azdo-replies-p)))
     (it (format "are the %s ones" (car case))
       (let ((pr (code-review-forge-test--pr (car case)))
             (code-review-buffer-name "*code-review-forge-test*")
@@ -105,12 +117,12 @@
 
   (describe "needing feedback"
     (let ((code-review-buffer-name "*code-review-forge-test*"))
-      (dolist (case '((github "COMMENT" nil) (gitlab "COMMENT" nil)
+      (dolist (case '((github "COMMENT" nil) (gitlab "COMMENT" nil) (azdo "COMMENT" nil)
                       (bitbucket "COMMENT" t)
                       (github "REQUEST_CHANGES" t) (gitlab "REQUEST_CHANGES" t)
-                      (bitbucket "REQUEST_CHANGES" t)
+                      (bitbucket "REQUEST_CHANGES" t) (azdo "REQUEST_CHANGES" t)
                       (github "APPROVE" nil) (gitlab "APPROVE" nil)
-                      (bitbucket "APPROVE" nil)))
+                      (bitbucket "APPROVE" nil) (azdo "APPROVE" nil)))
         (it (format "%s %s: %s" (car case) (nth 1 case) (if (nth 2 case) "required" "not required"))
           (let ((pr (code-review-forge-test--pr (car case))) messages)
             (spy-on 'code-review-db-get-pullreq :and-return-value pr)
@@ -146,7 +158,7 @@
                   (code-review-forge-test--messages command))))
 
       (describe "setting the title"
-        (dolist (forge '(github gitlab))
+        (dolist (forge '(github gitlab azdo))
           (it (format "opens the comment buffer for %s" forge)
             (expect (run forge #'code-review-set-title) :to-equal nil)
             (expect 'code-review-comment-mode :to-have-been-called)))
@@ -159,7 +171,7 @@
         (it "asks Github for them"
           (expect (run 'github #'code-review-set-milestone) :to-equal '("No milestone found."))
           (expect 'code-review-get-milestones :to-have-been-called))
-        (dolist (case '((gitlab . "Gitlab") (bitbucket . "Bitbucket")))
+        (dolist (case '((gitlab . "Gitlab") (bitbucket . "Bitbucket") (azdo . "Azure DevOps")))
           (it (format "is not supported in %s" (cdr case))
             (expect (run (car case) #'code-review-set-milestone)
                     :to-equal (list (format "Not supported in %s yet." (cdr case))))
@@ -169,16 +181,33 @@
         (it "works in Github"
           (expect (run 'github #'code-review-request-review-at-point) :to-equal nil)
           (expect 'code-review-request-reviews :to-have-been-called-with "someone"))
-        (dolist (case '((gitlab . "Gitlab") (bitbucket . "Bitbucket")))
+        (dolist (case '((gitlab . "Gitlab") (bitbucket . "Bitbucket") (azdo . "Azure DevOps")))
           (it (format "is not supported in %s" (cdr case))
             (expect (run (car case) #'code-review-request-review-at-point)
                     :to-equal (list (format "Not supported in %s yet." (cdr case))))
             (expect 'code-review-request-reviews :not :to-have-been-called))))
 
+      (describe "setting the status of the thread at point"
+        (it "asks Azure DevOps"
+          (spy-on 'completing-read :and-return-value "fixed")
+          (spy-on 'code-review-azdo--current-pr :and-call-fake (lambda () pr))
+          (spy-on 'code-review-azdo--thread-at-point :and-return-value 7)
+          (spy-on 'code-review-azdo--run-all)
+          (run 'azdo #'code-review-set-thread-status)
+          (expect 'completing-read :to-have-been-called)
+          (expect 'code-review-azdo--run-all :to-have-been-called))
+        (dolist (case '((github . "Github") (gitlab . "Gitlab") (bitbucket . "Bitbucket")))
+          (it (format "is not supported in %s" (cdr case))
+            (spy-on 'code-review-azdo-set-thread-status)
+            (expect (run (car case) #'code-review-set-thread-status)
+                    :to-equal (list (format "Not supported in %s yet." (cdr case))))
+            (expect 'code-review-azdo-set-thread-status :not :to-have-been-called))))
+
       (describe "adding a code suggestion"
-        (it "works in Github"
-          (expect (run 'github #'code-review-comment-code-suggestion) :to-equal nil)
-          (expect 'code-review-comment-add-or-edit :to-have-been-called-with t))
+        (dolist (forge '(github azdo))
+          (it (format "works in %s" forge)
+            (expect (run forge #'code-review-comment-code-suggestion) :to-equal nil)
+            (expect 'code-review-comment-add-or-edit :to-have-been-called-with t)))
         (dolist (case '((gitlab . "Gitlab") (bitbucket . "Bitbucket")))
           (it (format "is not supported in %s" (cdr case))
             (expect (run (car case) #'code-review-comment-code-suggestion)
@@ -191,7 +220,10 @@
                   :to-equal '("Promote comment to issue not supported in Gitlab yet.")))
         (it "is not supported in Bitbucket"
           (expect (run 'bitbucket #'code-review-promote-comment-at-point-to-new-issue)
-                  :to-equal '("Promote comment to issue not supported in Bitbucket yet."))))
+                  :to-equal '("Promote comment to issue not supported in Bitbucket yet.")))
+        (it "is not supported in Azure DevOps"
+          (expect (run 'azdo #'code-review-promote-comment-at-point-to-new-issue)
+                  :to-equal '("Promote comment to issue not supported in Azure DevOps yet."))))
 
       (describe "merging"
         (dolist (strategy '(("merge" . code-review-merge-merge)
@@ -203,6 +235,11 @@
             (expect 'code-review-merge :to-have-been-called-with pr (car strategy))
             (expect (oref pr state) :to-equal "MERGED")
             (expect 'code-review--build-buffer :to-have-been-called))
+          (it (format "with %s only merges an Azure DevOps PR" (car strategy))
+            (spy-on 'code-review-merge)
+            (expect (run 'azdo (cdr strategy)) :to-equal nil)
+            (expect 'code-review-merge :to-have-been-called-with pr (car strategy))
+            (expect 'code-review--build-buffer :not :to-have-been-called))
           (it (format "with %s is not supported in Gitlab" (car strategy))
             (expect (run 'gitlab (cdr strategy))
                     :to-equal '("Not supported in Gitlab yet.")))
@@ -239,7 +276,13 @@
           (expect (code-review-forge-test--messages
                    (lambda () (setq value (funcall call))))
                   :to-equal '("Not supported in Bitbucket yet."))
-          (expect value :to-be nil))))))
+          (expect value :to-be nil)))))
+  (it "signal a user error in Azure DevOps"
+    (let ((pr (code-review-forge-test--pr 'azdo)))
+      (expect (code-review-get-labels pr) :to-throw 'user-error)
+      (expect (code-review-get-assignees pr) :to-throw 'user-error)
+      (expect (code-review-get-milestones pr) :to-throw 'user-error)
+      (expect (code-review-send-reaction pr "c" 1 "r") :to-throw 'user-error))))
 
 ;;; Building the buffer
 
@@ -252,6 +295,7 @@
   :var (diff infos)
   (before-each
     (spy-on 'code-review--trigger-hooks)
+    (spy-on 'code-review-azdo-local-repo :and-return-value "/tmp/")
     (spy-on 'code-review-diff-deferred :and-call-fake (lambda (_) (deferred:succeed diff)))
     (spy-on 'code-review-infos-deferred
             :and-call-fake (lambda (_obj &optional fallback?)
@@ -260,9 +304,10 @@
   (cl-flet ((fetch (forge &optional until)
               ;; Open a review of FORGE, wait for UNTIL (default: the
               ;; buffer was drawn) and return what was said meanwhile.
-              (let ((code-review-section-full-refresh? t))
+              (let ((code-review-section-full-refresh? t)
+                    (code-review-azdo-markdown-command nil))
                 (code-review-utils-build-obj
-                 `((forge . ,forge) (owner . "o") (repo . "r") (num . "1")))
+                 `((forge . ,forge) (owner . ,(if (eq forge 'azdo) "o/p" "o")) (repo . "r") (num . "1")))
                 (spy-on 'code-review-utils--log)
                 (seq-remove
                  (lambda (m) (string-prefix-p "Fetch diff PR" m))
@@ -342,7 +387,18 @@
       (it "asks for a token when it is missing"
         (setq diff '(error "Required Bitbucket token (set it)"))
         (expect (fetch 'bitbucket (code-review-forge-test--said-p "^Required"))
-                :to-equal '("Required Bitbucket token. Look at the README for how to setup your Personal Access Token"))))))
+                :to-equal '("Required Bitbucket token. Look at the README for how to setup your Personal Access Token"))))
+
+    (describe "from Azure DevOps"
+      (it "stores the diff and the normalized infos"
+        (setq diff "diff --git f f\n--- f\n+++ f\n@@ -1 +1 @@\n-a\n+b\n")
+        (setq infos (cons '((pr (pullRequestId . 1) (title . "AZ") (status . "active")
+                                (sourceRefName . "refs/heads/h") (targetRefName . "refs/heads/m"))
+                            (threads (value)))
+                          nil))
+        (fetch 'azdo)
+        (expect (code-review-db--pullreq-raw-diff) :to-equal diff)
+        (expect (alist-get 'title (code-review-db--pullreq-raw-infos)) :to-equal "AZ")))))
 
 ;;; Conversation
 
@@ -392,7 +448,17 @@
                                          ((author (login . "bob")) (bodyHTML . "first")
                                           (databaseId . 2) (createdAt . "2021-01-01T10:00:00Z"))))))
               :to-equal "@bob - <time>\n\n first\n\n@alice - <time>\n\n second\n\n")
-      (expect (render 'bitbucket '((comments (nodes)))) :to-equal ""))))
+      (expect (render 'bitbucket '((comments (nodes)))) :to-equal ""))
+    (it "groups Azure DevOps comments in threads with their status"
+      (expect (render 'azdo
+                      '((comments (nodes ((author (login . "alice")) (bodyHTML . "hello")
+                                          (databaseId . 1) (createdAt . "2021-01-02T10:00:00Z")
+                                          (azdo-thread-id . 7) (azdo-thread-status . "active"))
+                                         ((author (login . "bob")) (bodyHTML . "re")
+                                          (databaseId . 2) (createdAt . "2021-01-03T10:00:00Z")
+                                          (azdo-thread-id . 7))))))
+              :to-equal "Thread #7 active\n@alice - <time>\n hello\n\n@bob - <time>\n re\n\n\n")
+      (expect (render 'azdo '((comments (nodes)))) :to-equal "No conversation found.\n\n"))))
 
 (describe "The PR revisions in a local clone"
   (it "compares with the target branch of the PR's remote, not origin's"

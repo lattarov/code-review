@@ -1,0 +1,28 @@
+{"count": 6, "value": [
+ {"id": 10, "status": "active", "comments": [
+   {"id": 1, "parentCommentId": 0, "content": "Looks **good**", "commentType": "text",
+    "author": {"displayName": "Bob", "uniqueName": "bob@example.com", "id": "u-bob"},
+    "publishedDate": "2026-12-02T10:00:00Z", "lastUpdatedDate": "2026-12-02T10:00:00Z"},
+   {"id": 2, "parentCommentId": 0, "content": "Bob voted 10", "commentType": "system",
+    "author": {"displayName": "Azure DevOps"}, "publishedDate": "2026-12-02T10:00:01Z"}]},
+ {"id": 11, "status": "fixed",
+  "threadContext": {"filePath": "/src/main.c", "rightFileStart": {"line": 3, "offset": 1}, "rightFileEnd": {"line": 3, "offset": 1}},
+  "comments": [
+   {"id": 1, "parentCommentId": 0, "content": "Rename?", "commentType": "text",
+    "author": {"displayName": "Me Myself", "uniqueName": "me@example.com", "id": "u-me"},
+    "publishedDate": "2026-12-02T11:00:00Z", "lastUpdatedDate": "2026-12-02T11:00:00Z"},
+   {"id": 2, "parentCommentId": 1, "content": "Done", "commentType": "text",
+    "author": {"displayName": "Alice Author", "uniqueName": "alice@example.com", "id": "u-alice"},
+    "publishedDate": "2026-12-02T12:00:00Z", "lastUpdatedDate": "2026-12-02T12:00:00Z"}]},
+ {"id": 12, "status": "active",
+  "threadContext": {"filePath": "/src/main.c", "leftFileStart": {"line": 2, "offset": 1}, "leftFileEnd": {"line": 2, "offset": 1}},
+  "comments": [{"id": 1, "parentCommentId": 0, "content": "Why remove?", "commentType": "text",
+    "author": {"displayName": "Bob", "id": "u-bob"}, "publishedDate": "2026-12-02T13:00:00Z"}]},
+ {"id": 13, "status": "active",
+  "threadContext": {"filePath": "/src/main.c", "rightFileStart": {"line": 40, "offset": 1}},
+  "comments": [{"id": 1, "parentCommentId": 0, "content": "Old remark", "commentType": "text",
+    "author": {"displayName": "Bob", "id": "u-bob"}, "publishedDate": "2026-11-30T13:00:00Z"}]},
+ {"id": 14, "status": "active", "isDeleted": true,
+  "comments": [{"id": 1, "content": "gone", "commentType": "text", "author": {"displayName": "Bob"}}]},
+ {"id": 15, "status": "active", "properties": {},
+  "comments": [{"id": 1, "content": "Policy status changed", "commentType": "system", "author": {"displayName": "Azure DevOps"}}]}]}

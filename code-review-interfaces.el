@@ -165,6 +165,9 @@ from the local branch of that name."
     (when (and target (magit-commit-p head))
       (cons (magit-git-string "merge-base" target head) head))))
 
+(cl-defgeneric code-review-set-thread-status-at-point (obj)
+  "Ask for and set the status of the comment thread at point in OBJ's review.")
+
 (cl-defgeneric code-review-request-review (obj user-ids callback)
   "Request for OBJ a list of USER-IDS to review a PR and call CALLBACK afterward.")
 
@@ -176,6 +179,28 @@ from the local branch of that name."
 
 (cl-defgeneric code-review-new-code-comment (obj local-comment callback)
   "Create a new diff comment for OBJ given a LOCAL-COMMENT and call CALLBACK.")
+
+(cl-defgeneric code-review-check-description (obj description)
+  "Signal a `user-error' when the forge of OBJ would refuse DESCRIPTION.
+Called before the editor holding DESCRIPTION is closed.")
+
+(cl-defmethod code-review-check-description (_obj _description)
+  "Default: every description is accepted."
+  nil)
+
+(cl-defgeneric code-review-update-comment (obj comment-id body callback)
+  "Replace the body of the posted COMMENT-ID in OBJ by BODY and call CALLBACK.")
+
+(cl-defmethod code-review-update-comment (_obj _comment-id _body _callback)
+  "Default: editing posted comments is not supported."
+  (user-error "Editing posted comments is not supported for this forge"))
+
+(cl-defgeneric code-review-comment-raw-body (obj comment-id)
+  "Return the raw (markdown) body of the posted COMMENT-ID in OBJ.")
+
+(cl-defmethod code-review-comment-raw-body (_obj _comment-id)
+  "Default: editing posted comments is not supported."
+  (user-error "Editing posted comments is not supported for this forge"))
 
 (defun code-review--not-supported (obj)
   "Tell that the forge of OBJ does not support the command and return nil."
@@ -207,7 +232,8 @@ Forges implement the ones they support."
   code-review-send-reaction
   code-review-get-assignable-users
   code-review-new-issue-comment
-  code-review-new-code-comment)
+  code-review-new-code-comment
+  code-review-set-thread-status-at-point)
 
 (provide 'code-review-interfaces)
 ;;; code-review-interfaces.el ends here

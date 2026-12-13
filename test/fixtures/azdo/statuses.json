@@ -1,0 +1,7 @@
+{"count": 3, "value": [
+ {"id": 1, "state": "pending", "description": "Scan queued", "context": {"genre": "security", "name": "scan"},
+  "targetUrl": "https://scan.example.com/1", "creationDate": "2026-12-03T09:01:00Z"},
+ {"id": 2, "state": "succeeded", "description": "Scan clean", "context": {"genre": "security", "name": "scan"},
+  "targetUrl": "https://scan.example.com/2", "creationDate": "2026-12-03T09:30:00Z"},
+ {"id": 3, "state": "failed", "description": "Lint errors", "context": {"genre": "ci", "name": "lint"},
+  "creationDate": "2026-12-03T09:10:00Z"}]}

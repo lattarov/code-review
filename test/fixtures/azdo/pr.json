@@ -1,0 +1,14 @@
+{"pullRequestId": 42, "title": "Add new things", "description": "Some **bold** text\n\n- item", "status": "active", "isDraft": false,
+ "createdBy": {"displayName": "Alice Author", "uniqueName": "alice@example.com", "id": "u-alice"},
+ "creationDate": "2026-12-01T09:00:00.123Z",
+ "sourceRefName": "refs/heads/feature/x", "targetRefName": "refs/heads/main",
+ "mergeStatus": "succeeded",
+ "lastMergeSourceCommit": {"commitId": "2222222222222222222222222222222222222222"},
+ "lastMergeTargetCommit": {"commitId": "1111111111111111111111111111111111111111"},
+ "reviewers": [
+   {"displayName": "Bob", "uniqueName": "bob@example.com", "id": "u-bob", "vote": 10, "isRequired": true},
+   {"displayName": "Carol", "uniqueName": "carol@example.com", "id": "u-carol", "vote": 0},
+   {"displayName": "Dan", "uniqueName": "dan@example.com", "id": "u-dan", "vote": -5}],
+ "labels": [{"name": "backend", "active": true}, {"name": "old", "active": false}],
+ "repository": {"id": "repo-guid", "name": "my repo", "webUrl": "https://dev.azure.com/myorg/My%20Project/_git/my%20repo",
+                "project": {"id": "proj-guid", "name": "My Project"}}}

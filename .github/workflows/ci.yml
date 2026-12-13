@@ -12,11 +12,11 @@ jobs:
       fail-fast: false
       matrix:
         emacs_version:
-          - '29.4'
-          - '30.2'
           - '31.1'
     steps:
       - uses: actions/checkout@v1
+      - name: Get azdo-core, which is not on MELPA yet
+        run: git clone --depth 1 https://github.com/lattarov/azdo-core.git ../azdo-core
       - uses: actions/setup-python@v2
       - uses: purcell/setup-emacs@master
         with:
@@ -32,7 +32,6 @@ jobs:
       fail-fast: false
       matrix:
         emacs_version:
-          - 29.4
           - 31.1
         ignore_warnings:
           - false

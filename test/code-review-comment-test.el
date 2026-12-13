@@ -149,5 +149,19 @@
       (expect 'code-review-send-title :to-have-been-called)
       (expect (car kill-ring) :to-equal "A better title"))))
 
+(describe "Editing a posted comment"
+  (it "keeps the new text in the kill ring before sending it"
+    (let ((kill-ring nil) sent)
+      (spy-on 'message)
+      (spy-on 'code-review-comment--close)
+      (spy-on 'code-review-update-comment
+              :and-call-fake (lambda (_pr id body _cb) (setq sent (cons id body))))
+      (with-temp-buffer
+        (insert "  new text \n")
+        (setq code-review-comment--remote-edit (list :pr 'pr :id "5:1"))
+        (code-review-comment-remote-edit-commit))
+      (expect sent :to-equal '("5:1" . "new text"))
+      (expect (car kill-ring) :to-equal "new text"))))
+
 (provide 'code-review-comment-test)
 ;;; code-review-comment-test.el ends here

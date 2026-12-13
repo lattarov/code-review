@@ -1,0 +1,6 @@
+{"count": 2, "value": [
+ {"evaluationId": "e1", "status": "rejected",
+  "configuration": {"isBlocking": true, "type": {"displayName": "Build"}, "settings": {"displayName": "PR build", "buildDefinitionId": 7}},
+  "context": {"buildId": 1234, "buildDefinitionName": "pipeline-ci"}},
+ {"evaluationId": "e2", "status": "approved",
+  "configuration": {"isBlocking": false, "type": {"displayName": "Minimum number of reviewers"}, "settings": {}}}]}

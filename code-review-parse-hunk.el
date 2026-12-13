@@ -30,6 +30,7 @@
 ;;
 ;;; Code:
 
+(require 'cl-lib)
 (require 'dash)
 
 (defvar code-review-parse--hunk-regex
@@ -164,6 +165,47 @@
        (.normal
         `((old-line . ,(a-get row 'ln1))
           (new-line . ,(a-get row 'ln2))))))))
+
+;;; Whole-diff tables
+
+(defun code-review-parse-hunk-diff-tables (diff)
+  "Return an alist (PATH . HUNK-TABLE) for the unified --no-prefix DIFF."
+  (let (res)
+    (dolist (chunk (cdr (split-string (or diff "") "^diff --git ")))
+      (let* ((old (when (string-match "^--- \\(.*\\)$" chunk) (match-string 1 chunk)))
+             (new (when (string-match "^\\+\\+\\+ \\(.*\\)$" chunk) (match-string 1 chunk)))
+             (path (string-trim (if (or (null new) (equal new "/dev/null")) (or old "") new)))
+             (hunk-start (string-match "^@@" chunk)))
+        (when (and hunk-start (not (string-empty-p path)))
+          (push (cons path (code-review-parse-hunk-table
+                            (string-trim-right (substring chunk hunk-start))))
+                res))))
+    (nreverse res)))
+
+(defun code-review-parse-hunk-line->position (table line &optional left)
+  "Diff position of file LINE in hunk TABLE; LEFT means the old side.
+Unlike `code-review-parse-hunk-relative-pos', only an exact match
+counts.  Return nil when the line is not part of the diff."
+  (cl-loop for row in table
+           for type = (alist-get 'type row)
+           when (if left
+                    (or (and (equal type "del") (eql (alist-get 'ln row) line))
+                        (and (equal type "normal") (eql (alist-get 'ln1 row) line)))
+                  (or (and (equal type "add") (eql (alist-get 'ln row) line))
+                      (and (equal type "normal") (eql (alist-get 'ln2 row) line))))
+           return (alist-get 'relative row)))
+
+(defun code-review-parse-hunk-position->line (table position line-type)
+  "Return (SIDE . LINE) for diff POSITION in TABLE given LINE-TYPE.
+SIDE is `left' for removed lines and `right' otherwise."
+  (when-let* ((row (cl-find position table
+                            :key (lambda (r) (alist-get 'relative r)))))
+    (pcase (alist-get 'type row)
+      ("del" (cons 'left (alist-get 'ln row)))
+      ("add" (cons 'right (alist-get 'ln row)))
+      (_ (if (equal line-type "REMOVED")
+             (cons 'left (alist-get 'ln1 row))
+           (cons 'right (alist-get 'ln2 row)))))))
 
 (provide 'code-review-parse-hunk)
 ;;; code-review-parse-hunk.el ends here

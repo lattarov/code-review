@@ -828,6 +828,8 @@ INDENT count of spaces are added at the start of every line."
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "C-c C-r") 'code-review-conversation-reaction-at-point)
     (define-key map (kbd "C-c C-n") 'code-review-promote-comment-at-point-to-new-issue)
+    (define-key map (kbd "e") 'code-review-comment-edit-remote)
+    (define-key map (kbd "t") 'code-review-set-thread-status)
     map)
   "Keymaps for comment section.")
 
@@ -1028,6 +1030,8 @@ line between its heading and its body.  Show the REACTIONS, a list of
     (define-key map (kbd "RET") 'code-review-comment-add-or-edit)
     (define-key map (kbd "C-c C-r") 'code-review-code-comment-reaction-at-point)
     (define-key map (kbd "C-c C-n") 'code-review-promote-comment-at-point-to-new-issue)
+    (define-key map (kbd "e") 'code-review-comment-edit-remote)
+    (define-key map (kbd "t") 'code-review-set-thread-status)
     map)
   "Keymaps for code-comment sections.")
 
