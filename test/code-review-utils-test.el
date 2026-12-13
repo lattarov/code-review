@@ -107,5 +107,20 @@
 
 (describe "COLORS")
 
+(describe "LOG"
+  (it "appends to a new log file without visiting it"
+    (let* ((dir (make-temp-file "code-review-log" t))
+           (code-review-log-file (expand-file-name "sub.log" dir)))
+      (unwind-protect
+          (progn
+            ;; visiting it leaves a modified buffer, which asks before dying
+            (spy-on 'write-file :and-call-through)
+            (code-review-utils--log "origin" "first")
+            (code-review-utils--log "origin" "second")
+            (expect 'write-file :not :to-have-been-called)
+            (expect (with-temp-buffer (insert-file-contents code-review-log-file) (buffer-string))
+                    :to-match "origin - first\n\n.* - origin - second\n\\'"))
+        (delete-directory dir t)))))
+
 (provide 'code-review-utils-test)
 ;;; code-review-utils-test.el ends here

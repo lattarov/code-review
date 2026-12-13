@@ -384,18 +384,10 @@ Return a value between 0 and 1."
 
 (defun code-review-utils--log (origin msg)
   "Log MSG from ORIGIN to error file."
-  (with-temp-file code-review-log-file
-    (when (not (file-exists-p code-review-log-file))
-      (write-file code-review-log-file))
-    (insert-file-contents code-review-log-file)
-    (goto-char (point-max))
-    (insert ?\n)
-    (insert (current-time-string))
-    (insert " - ")
-    (insert origin)
-    (insert " - ")
-    (insert msg)
-    (insert ?\n)))
+  ;; Append without visiting the file, or Emacs asks about a modified buffer.
+  (let ((inhibit-message t))
+    (write-region (format "\n%s - %s - %s\n" (current-time-string) origin msg)
+                  nil code-review-log-file 'append 'silent)))
 
 ;;; DIFF
 
