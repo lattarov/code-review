@@ -289,7 +289,8 @@
   (let* ((pr-id (uuidgen-4)))
     (oset obj id pr-id)
     (closql-insert (code-review-db) obj t)
-    (setq code-review-db--pullreq-id pr-id)
+    ;; default: never repoint a review buffer showing another PR
+    (setq-default code-review-db--pullreq-id pr-id)
     (when code-review-db-prune-on-open
       (code-review-db--prune-safely))))
 
@@ -558,7 +559,7 @@ Very Bad Performance!."
   "Number of most recently opened PRs whose data the database keeps.
 Older PRs, and older copies of any PR (each open stores a new one), are
 deleted by `code-review-db-prune'.  Reviews saved as unfinished and the
-current PR are always kept."
+PRs of open review buffers are always kept."
   :group 'code-review
   :type 'natnum)
 
@@ -573,8 +574,13 @@ current PR are always kept."
   :type 'natnum)
 
 (defun code-review-db--live-pullreq-ids ()
-  "Ids of the PRs in use: the current one."
-  (and code-review-db--pullreq-id (list code-review-db--pullreq-id)))
+  "Ids of the PRs in use: the current one and those of review buffers."
+  (delete-dups
+   (delq nil (cons (default-value 'code-review-db--pullreq-id)
+                   (mapcar (lambda (b)
+                             (and (local-variable-p 'code-review-db--pullreq-id b)
+                                  (buffer-local-value 'code-review-db--pullreq-id b)))
+                           (buffer-list))))))
 
 (defun code-review-db--always-kept-p (id saved finished live)
   "Non-nil when the PR row ID is never deleted.

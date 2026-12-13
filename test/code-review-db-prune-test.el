@@ -30,14 +30,14 @@
   :var (owner)
   (before-each
     (setq owner (format "prune-%s" (random 100000)))
-    (setq code-review-db--pullreq-id nil))
+    (setq-default code-review-db--pullreq-id nil))
 
   (it "keeps the newest copy of each PR and only the most recent PRs"
     (let ((old (code-review-db-prune-test--open owner 1)))
       (code-review-db-prune-test--open owner 1)
       (code-review-db-prune-test--open owner 2)
       (code-review-db-prune-test--open owner 3)
-      (setq code-review-db--pullreq-id nil)
+      (setq-default code-review-db--pullreq-id nil)
       (let ((code-review-db-keep-pullreqs 2))
         ;; other specs' rows count too: keep a window that includes ours
         (cl-letf (((symbol-function 'code-review-db--live-pullreq-ids) #'ignore))
@@ -46,15 +46,17 @@
         (expect (mapcar #'cadr rows) :to-equal '(3 2))
         (expect (assoc old rows) :to-be nil))))
 
-  (it "keeps unfinished saved reviews and the current PR"
+  (it "keeps unfinished saved reviews and the PRs of review buffers"
     (let* ((saved (code-review-db-prune-test--open owner 1 :saved t))
            (finished (code-review-db-prune-test--open owner 1 :saved t :finished t))
            (shown (code-review-db-prune-test--open owner 2))
            (stale (code-review-db-prune-test--open owner 2)))
       (code-review-db-prune-test--open owner 3)
-      (setq code-review-db--pullreq-id shown)
-      (let ((code-review-db-keep-pullreqs 0))
-        (code-review-db-prune))
+      (setq-default code-review-db--pullreq-id nil)
+      (with-temp-buffer
+        (setq-local code-review-db--pullreq-id shown)
+        (let ((code-review-db-keep-pullreqs 0))
+          (code-review-db-prune)))
       (let ((ids (mapcar #'car (code-review-db-prune-test--rows owner))))
         (expect ids :to-contain saved)
         (expect ids :to-contain shown)
@@ -64,11 +66,11 @@
 
   (it "deletes a pruned PR's buffer and path rows too"
     (let ((id (code-review-db-prune-test--open owner 1)))
-      (setq code-review-db--pullreq-id id)
+      (setq-default code-review-db--pullreq-id id)
       (code-review-db--curr-path-update "a.c")
       (expect (emacsql (code-review-db) [:select id :from buffer :where (= pullreq $s1)] id)
               :not :to-be nil)
-      (setq code-review-db--pullreq-id nil)
+      (setq-default code-review-db--pullreq-id nil)
       (let ((code-review-db-keep-pullreqs 0))
         (code-review-db-prune))
       (expect (emacsql (code-review-db) [:select id :from buffer :where (= pullreq $s1)] id)
@@ -78,7 +80,7 @@
 
   (it "shrinks the file when asked or when much of it is free"
     (code-review-db-prune-test--open owner 1)
-    (setq code-review-db--pullreq-id nil)
+    (setq-default code-review-db--pullreq-id nil)
     (let ((code-review-db-keep-pullreqs 0)
           (code-review-db-vacuum-threshold 0))
       (expect (code-review-db-prune) :to-be-greater-than 0)

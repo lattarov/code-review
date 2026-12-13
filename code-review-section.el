@@ -63,6 +63,15 @@
   :group 'code-review
   :type 'string)
 
+(defvar code-review--shared-buffer-name nil
+  "The `code-review-buffer-name' shared by GitHub, GitLab and Bitbucket reviews.
+Recorded before selecting a review buffer makes that buffer's name the
+default one.")
+
+(defun code-review--shared-buffer-name ()
+  "Name of the review buffer that GitHub, GitLab and Bitbucket reviews share."
+  (or code-review--shared-buffer-name (default-value 'code-review-buffer-name)))
+
 (defcustom code-review-commit-buffer-name "*Code Review Commit*"
   "Name of the code review commit buffer."
   :group 'code-review
@@ -1637,7 +1646,12 @@ If you want to display a minibuffer MSG in the end."
               code-review-section-hold-written-comment-count nil
               code-review-section-hold-written-comment-ids nil)
 
-        (with-current-buffer (get-buffer-create buff-name)
+        (let ((pr-id code-review-db--pullreq-id))
+         (with-current-buffer (get-buffer-create buff-name)
+          ;; The buffer now shows the PR being drawn: a PR it kept from
+          ;; an earlier render must not win over it.
+          (when (local-variable-p 'code-review-db--pullreq-id)
+            (setq-local code-review-db--pullreq-id pr-id))
           (let* ((window (get-buffer-window buff-name))
                  (ws (window-start window))
                  (inhibit-read-only t))
@@ -1666,7 +1680,7 @@ If you want to display a minibuffer MSG in the end."
               (goto-char code-review-comment-cursor-pos))
             (when msg
               (message nil)
-              (message msg)))))
+              (message msg))))))
 
     ;; remove advices
     (advice-remove 'magit-diff-insert-file-section #'code-review-section--magit-diff-insert-file-section)
@@ -1807,6 +1821,8 @@ If you want to provide a MSG for the end of the process."
             (lambda () (code-review-infos-deferred obj))
             (lambda () (code-review-infos-deferred obj t)))
           (deferred:nextc it
+            ;; bound: other reviews may be opened or selected meanwhile
+            (code-review-utils-bind-pr
             (lambda (x)
               (when code-review-log-raw-request-responses
                 (code-review-utils--log
@@ -1825,7 +1841,7 @@ If you want to provide a MSG for the end of the process."
                     (progress-reporter-done progress)
                     (message "Required %s token. Look at the README for how to setup your Personal Access Token"
                              (code-review-forge-name obj)))
-                (code-review--internal-build obj progress x buff-name msg))))
+                (code-review--internal-build obj progress x buff-name msg)))))
           (deferred:error it
             (lambda (err)
               (code-review-utils--log

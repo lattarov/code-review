@@ -105,21 +105,33 @@ to 'forge."
   "Review the forge pull request at point.
 OUTDATED."
   (interactive)
-  (let ((code-review-section-full-refresh? t)
-        (pr-alist (code-review-utils--alist-forge-at-point)))
+  (let ((pr-alist (code-review-utils--alist-forge-at-point)))
     (code-review-auth-source-debug)
-    (code-review-utils-build-obj pr-alist)
-    (code-review--build-buffer code-review-buffer-name)))
+    (code-review--open-shared
+     (lambda () (code-review-utils-build-obj pr-alist)))))
+
+(defun code-review--open-shared (build)
+  "Call BUILD to store a new PR, then draw it in the shared review buffer.
+BUILD runs from a neutral buffer: the current one may be a review that
+keeps its own PR and buffer name, which must not be used."
+  (let ((name (code-review--shared-buffer-name))
+        (dir default-directory))
+    (with-current-buffer (get-buffer-create name)
+      (setq default-directory dir))
+    (with-current-buffer (code-review-utils--neutral-buffer)
+      (let ((default-directory dir)
+            (code-review-section-full-refresh? t)
+            (code-review-buffer-name name))
+        (funcall build)
+        (code-review--build-buffer name)))))
 
 ;;;###autoload
 (defun code-review-start (url)
   "Start review given PR URL."
   (interactive "sURL to review: ")
-  (let ((code-review-section-full-refresh? t))
+  (let ((build (lambda () (code-review-utils-build-obj-from-url url))))
     (code-review-auth-source-debug)
-    (code-review-utils-build-obj-from-url url)
-    (code-review--build-buffer
-     code-review-buffer-name)))
+    (code-review--open-shared build)))
 
 ;;; Commit buffer
 

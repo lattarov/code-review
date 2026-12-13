@@ -532,5 +532,33 @@ Expect the same output as `git diff --no-prefix`"
            t)))
      labels)))
 
+;;; Several open reviews
+
+(defvar code-review-db--pullreq-id)
+(defvar code-review-buffer-name)
+
+;; Review buffers that show one PR each keep it in buffer-local values
+;; of these, which must survive `code-review-mode' being re-enabled on
+;; every render.
+(put 'code-review-db--pullreq-id 'permanent-local t)
+(put 'code-review-buffer-name 'permanent-local t)
+
+(defun code-review-utils--neutral-buffer ()
+  "A buffer with no review-specific local values."
+  (get-buffer-create " *code-review-async*"))
+
+(defun code-review-utils-bind-pr (fn)
+  "Return FN wrapped to run on the current PR and review buffer.
+Asynchronous callbacks run in whatever buffer is current then, maybe
+another review buffer with its own PR.  The wrapper runs FN from a
+neutral buffer with the PR id and buffer name captured now."
+  (let ((id code-review-db--pullreq-id)
+        (name code-review-buffer-name))
+    (lambda (&rest args)
+      (with-current-buffer (code-review-utils--neutral-buffer)
+        (let ((code-review-db--pullreq-id id)
+              (code-review-buffer-name name))
+          (apply fn args))))))
+
 (provide 'code-review-utils)
 ;;; code-review-utils.el ends here

@@ -276,6 +276,26 @@ Optionally set a FEEDBACK message."
     (code-review-db-update pr)
     (message "PR saved successfully!")))
 
+(cl-defgeneric code-review-review-buffer-name (obj)
+  "Name of the review buffer that shows OBJ's PR.")
+
+(cl-defmethod code-review-review-buffer-name (_obj)
+  "The review buffer that GitHub, GitLab and Bitbucket reviews share."
+  (code-review--shared-buffer-name))
+
+(defun code-review--show-stored-pr (obj)
+  "Draw the stored PR row OBJ, without fetching, in its own review buffer.
+From a neutral buffer, with OBJ's id bound rather than set: the
+current buffer may be another review, whose buffer-local PR and buffer
+name must neither be used nor replaced."
+  (let ((name (code-review-review-buffer-name obj))
+        (id (oref obj id)))
+    (with-current-buffer (code-review-utils--neutral-buffer)
+      (let ((code-review-db--pullreq-id id)
+            (code-review-buffer-name name)
+            (code-review-section-full-refresh? nil))
+        (code-review--build-buffer name)))))
+
 ;;;###autoload
 (defun code-review-recover-unfinished-review (url)
   "Recover unfinished Review for the given URL."
@@ -284,10 +304,7 @@ Optionally set a FEEDBACK message."
     (let ((obj (code-review-db-search .owner .repo .num)))
       (if (not obj)
           (message "No Review found for this URL.")
-        (progn
-          (setq code-review-db--pullreq-id (oref obj id))
-          (let ((code-review-section-full-refresh? nil))
-            (code-review--build-buffer)))))))
+        (code-review--show-stored-pr obj)))))
 
 ;;;###autoload
 (defun code-review-open-unfinished-review ()
@@ -316,9 +333,7 @@ Optionally set a FEEDBACK message."
                                            (string-equal (oref o number) number)
                                            (string-equal (oref o saved-at) saved-at))))))
                            objs))))
-    (setq code-review-db--pullreq-id (oref obj-chosen id))
-    (let ((code-review-section-full-refresh? nil))
-      (code-review--build-buffer))))
+    (code-review--show-stored-pr obj-chosen)))
 
 ;;;
 ;;;; * Merge PR

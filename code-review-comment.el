@@ -252,6 +252,14 @@ not shrink the buffer into a side window."
                (eq (get-buffer-window buffer) (selected-window)))
     (setq code-review-comment--window-config (current-window-configuration)))
   (when (window-minibuffer-p) (select-window (get-mru-window nil nil t)))
+  ;; The editor works on the PR of the review buffer it was opened from.
+  (let ((origin (window-buffer (selected-window))))
+    (unless (eq origin (get-buffer buffer))
+      (let ((id (buffer-local-value 'code-review-db--pullreq-id origin))
+            (name (buffer-local-value 'code-review-buffer-name origin)))
+        (with-current-buffer buffer
+          (setq-local code-review-db--pullreq-id id
+                      code-review-buffer-name name)))))
   (let ((context code-review-comment--pending-context))
     (setq code-review-comment--pending-context nil)
     (switch-to-buffer buffer)
@@ -271,7 +279,9 @@ not shrink the buffer into a side window."
 (defun code-review-comment--close (&optional buffer)
   "Kill BUFFER (default: the current one) and restore the window layout.
 Never deletes a frame, so it is safe in an emacsclient frame."
-  (let ((config code-review-comment--window-config))
+  (let ((config code-review-comment--window-config)
+        (review (with-current-buffer (or buffer (current-buffer))
+                  code-review-buffer-name)))
     (setq code-review-comment--window-config nil
           code-review-comment--pending-context nil)
     (when-let* ((ctx (get-buffer code-review-comment--context-buffer-name)))
@@ -281,8 +291,8 @@ Never deletes a frame, so it is safe in an emacsclient frame."
         (kill-buffer (or buffer (current-buffer)))))
     (when config
       (set-window-configuration config))
-    (when (get-buffer code-review-buffer-name)
-      (set-buffer code-review-buffer-name))))
+    (when (get-buffer review)
+      (set-buffer review))))
 
 (defun code-review-comment--action ()
   "Describe what committing the edit buffer does."
