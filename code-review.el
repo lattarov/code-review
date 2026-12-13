@@ -46,6 +46,7 @@
 (require 'code-review-actions)
 (require 'code-review-azdo)
 (require 'code-review-azdo-complete)
+(require 'code-review-azdo-new-pr)
 
 (defgroup code-review nil
   "Code Review tool for VC forges."
