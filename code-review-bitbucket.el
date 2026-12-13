@@ -28,6 +28,8 @@
 ;;
 ;;; Code:
 
+(require 's)
+(require 'deferred)
 (require 'code-review-db)
 (require 'code-review-parse-hunk)
 
@@ -155,7 +157,7 @@ An optionally provide a CALLBACK."
                                (abbreviatedOid . ,(substring .hash 0 7)))))))
               raw-commits))))
 
-(cl-defmethod code-review-pullreq-infos ((bitbucket code-review-bitbucket-repo) callback)
+(cl-defmethod code-review-pullreq-infos ((bitbucket code-review-bitbucket-repo) _fallback? callback)
   "Get PR infos from BITBUCKET, run CALLBACK."
   (let ((res (code-review-bitbucket--ghub-sync-get
               (format "/repositories/%s/%s/pullrequests/%s"
@@ -191,16 +193,20 @@ An optionally provide a CALLBACK."
                                       (a-assoc-in (list 'reviews 'nodes) diff-comments)
                                       (a-assoc 'commits commits)))))))))))
 
-(cl-defmethod code-review-infos-deferred ((bitbucket code-review-bitbucket-repo))
-  "GET PR infos from BITBUCKET using deferred lib."
-  (let ((d (deferred:new #'identity)))
-    (code-review-pullreq-infos
-     bitbucket
-     (apply-partially
-      (lambda (d v &rest _)
-        (deferred:callback-post d v))
-      d))
-    d))
+(cl-defmethod code-review-infos-deferred ((bitbucket code-review-bitbucket-repo) &optional fallback?)
+  "GET PR infos from BITBUCKET using deferred lib.
+There is no minimal query to fall back to: FALLBACK? answers nil."
+  (if fallback?
+      (deferred:succeed nil)
+    (let ((d (deferred:new #'identity)))
+      (code-review-pullreq-infos
+       bitbucket
+       nil
+       (apply-partially
+        (lambda (d v &rest _)
+          (deferred:callback-post d v))
+        d))
+      d)))
 
 (defclass code-review-submit-bitbucket-review ()
   ((state :initform nil)
