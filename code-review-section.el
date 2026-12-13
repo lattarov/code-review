@@ -1504,12 +1504,13 @@ Argument GROUPED-COMMENTS comments grouped by path and diff position."
     ;;; --- beg -- code-review specific code.
     ;;; I need to set a reference point for the first hunk header
     ;;; so the positioning of comments is done correctly.
-    (let* ((path (code-review-db--curr-path))
+    (let* ((path (save-match-data (code-review-db--curr-path)))
            (path-name (oref path name))
            (head-pos (oref path head-pos)))
       (when (not head-pos)
         (let ((adjusted-pos (+ (code-review--line-number-at-pos) 1)))
-          (code-review-db--curr-path-head-pos-update path-name adjusted-pos)
+          (save-match-data
+            (code-review-db--curr-path-head-pos-update path-name adjusted-pos))
           (setq head-pos adjusted-pos)
           (setq path-name path-name)))
 
