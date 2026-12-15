@@ -28,11 +28,13 @@
 ;;
 ;;; Code:
 
+(require 'cl-lib)
 (require 'emojify)
 (require 'deferred)
 (require 'magit-section)
 (require 'magit-diff)
 (require 'shr)
+(require 'color)
 
 (require 'code-review-faces)
 (require 'code-review-db)
@@ -237,6 +239,40 @@ INDENT is an optional."
                                   'face 'diff-added)))
              (t
               (shr-generic td)))))))))
+
+(defun code-review-section--rgb (color)
+  "COLOR as a list of red, green and blue between 0 and 1, or nil.
+#RRGGBB colours are read as they are, even on a terminal that would
+show them as one of its own."
+  (when (and (stringp color) (not (string-prefix-p "unspecified" color)))
+    (if-let* ((values (color-values-from-color-spec color)))
+        (mapcar (lambda (v) (/ v 65535.0)) values)
+      (color-name-to-rgb color))))
+
+(defun code-review-section--comment-face (nth)
+  "Face of the text of the NTH comment of a thread, the first being 0.
+Its colour goes from that of `code-review-comment-face' to that of
+`code-review-comment-gradient-end-face' over the first
+`code-review-comment-gradient-steps' comments."
+  (let* ((last (max 1 (1- code-review-comment-gradient-steps)))
+         (ratio (/ (float (min (or nth 0) last)) last))
+         (from (code-review-section--rgb (face-foreground 'code-review-comment-face nil t)))
+         (to (code-review-section--rgb
+              (face-foreground 'code-review-comment-gradient-end-face nil t))))
+    (cond ((= ratio 0) 'code-review-comment-face)
+          ((= ratio 1) 'code-review-comment-gradient-end-face)
+          ((and from to)
+           `(:inherit code-review-comment-face
+             :foreground ,(apply #'color-rgb-to-hex
+                                 (append (cl-mapcar (lambda (a b) (+ a (* ratio (- b a))))
+                                                    from to)
+                                         '(2)))))
+          (t 'code-review-comment-face))))
+
+(defun code-review-section--paint-comment (start nth)
+  "Give the comment text from START to point the colour of the NTH of a thread.
+Faces already there, such as those of links and code, come first."
+  (add-face-text-property start (point) (code-review-section--comment-face nth) t))
 
 (defun code-review--insert-html (body &optional indent)
   "Insert html content BODY.
@@ -840,11 +876,12 @@ INDENT count of spaces are added at the start of every line."
       (time-to-seconds (date-to-time (a-get other 'createdAt))))
    comments))
 
-(defun code-review--insert-conversation-comment (obj created-at &optional padded? reactions)
+(defun code-review--insert-conversation-comment (obj created-at &optional padded? reactions nth)
   "Insert the conversation comment OBJ, created at CREATED-AT.
 OBJ is a `code-review-comment-section'.  With PADDED?, leave an empty
 line between its heading and its body.  Show the REACTIONS, a list of
-`code-review-reaction-section'."
+`code-review-reaction-section'.  NTH is the position of OBJ in its
+thread, 0 or nil for the first, which sets the colour of its text."
   (magit-insert-section (code-review-comment-section obj)
     (insert (concat
              (propertize (format "@%s" (oref obj author)) 'font-lock-face (oref obj face))
@@ -853,7 +890,9 @@ line between its heading and its body.  Show the REACTIONS, a list of
     (magit-insert-heading)
     (when padded?
       (insert ?\n))
-    (code-review-insert-comment-lines obj)
+    (let ((start (point)))
+      (code-review-insert-comment-lines obj)
+      (code-review-section--paint-comment start nth))
     (when reactions
       (code-review-comment-insert-reactions reactions "comment" (oref obj id)))
     (insert ?\n)))
@@ -871,7 +910,8 @@ line between its heading and its body.  Show the REACTIONS, a list of
         (insert (propertize "No conversation found." 'font-lock-face 'magit-dimmed))
         (insert ?\n))
 
-      (dolist (c list-of-comments)
+      ;; one thread: the conversation
+      (cl-loop for c in list-of-comments for nth from 0 do
         (let* ((reactions (a-get-in c (list 'reactions 'nodes)))
                (reaction-objs (when reactions
                                 (-map
@@ -887,7 +927,7 @@ line between its heading and its body.  Show the REACTIONS, a list of
                      :typename (a-get c 'typename)
                      :reactions reaction-objs)))
           (code-review--insert-conversation-comment
-           obj (a-get c 'createdAt) t reaction-objs)))
+           obj (a-get c 'createdAt) t reaction-objs nth)))
       (insert ?\n))))
 
 (cl-defmethod code-review--insert-conversation-section ((gitlab code-review-gitlab-repo))
@@ -902,24 +942,25 @@ line between its heading and its body.  Show the REACTIONS, a list of
           (insert (propertize "New Thread" 'font-lock-face 'code-review-thread-face))
           (magit-insert-heading)
           (let ((thread-comments (alist-get g thread-groups nil nil 'equal)))
-            (dolist (c thread-comments)
+            (cl-loop for c in thread-comments for nth from 0 do
               (let* ((obj (code-review-comment-section
                            :author (a-get-in c (list 'author 'login))
                            :msg (a-get c 'bodyHTML)
                            :id (a-get c 'databaseId))))
                 (code-review--insert-conversation-comment
-                 obj (a-get c 'createdAt))))))))))
+                 obj (a-get c 'createdAt) nil nil nth)))))))))
 
 (cl-defmethod code-review--insert-conversation-section ((bitbucket code-review-bitbucket-repo))
   (let-alist (oref bitbucket raw-infos)
-    (dolist (c (code-review--sort-by-creation .comments.nodes))
+    ;; one thread: the conversation
+    (cl-loop for c in (code-review--sort-by-creation .comments.nodes) for nth from 0 do
       (let* ((obj (code-review-comment-section
                    :author (a-get-in c (list 'author 'login))
                    :msg (a-get c 'bodyHTML)
                    :id (a-get c 'databaseId)
                    :typename (a-get c 'typename))))
         (code-review--insert-conversation-comment
-         obj (a-get c 'createdAt) t)))))
+         obj (a-get c 'createdAt) t nil nth)))))
 
 (defun code-review-section-insert-top-level-comments ()
   "Insert general comments for the PULL-REQUEST in the buffer."
@@ -1288,36 +1329,44 @@ Optionally DELETE? flag must be set if you want to remove it."
   "Delete REACTION-ID for COMMENT-ID."
   (code-review-code-comment--add-or-delete-reaction comment-id reaction-id nil t))
 
-(cl-defgeneric code-review-comment-insert-lines (obj)
-  "Insert comment lines in the code section based on section type denoted by OBJ.")
+(cl-defgeneric code-review-comment-insert-lines (obj &optional nth)
+  "Insert comment lines in the code section based on section type denoted by OBJ.
+NTH is the position of OBJ in its thread, 0 or nil for the first,
+which sets the colour of its text.")
 
-(cl-defmethod code-review-comment-insert-lines ((obj code-review-local-comment-section))
-  "Insert local comment lines present in the OBJ."
+(cl-defmethod code-review-comment-insert-lines ((obj code-review-local-comment-section)
+                                                &optional nth)
+  "Insert local comment lines present in the OBJ, the NTH of its thread."
   (magit-insert-section (code-review-local-comment-section obj)
     (let ((heading "Comment by YOU: "))
       (add-face-text-property 0 (length heading) (oref obj heading-face) t heading)
       (magit-insert-heading heading))
     (magit-insert-section (code-review-local-comment-section obj)
-      (dolist (l (code-review-utils--split-comment
-                  (code-review-utils--wrap-text
-                   (oref obj msg)
-                   code-review-fill-column)))
-        (insert l)
-        (insert ?\n)))))
+      (let ((start (point)))
+        (dolist (l (code-review-utils--split-comment
+                    (code-review-utils--wrap-text
+                     (oref obj msg)
+                     code-review-fill-column)))
+          (insert l)
+          (insert ?\n))
+        (code-review-section--paint-comment start nth)))))
 
-(cl-defmethod code-review-comment-insert-lines ((obj code-review-reply-comment-section))
-  "Insert reply comment lines present in the OBJ."
+(cl-defmethod code-review-comment-insert-lines ((obj code-review-reply-comment-section)
+                                                &optional nth)
+  "Insert reply comment lines present in the OBJ, the NTH of its thread."
   (magit-insert-section (code-review-reply-comment-section obj)
     (let ((heading "Reply by YOU: "))
       (add-face-text-property 0 (length heading) (oref obj heading-face) t heading)
       (magit-insert-heading heading))
     (magit-insert-section (code-review-reply-comment-section obj)
-      (dolist (l (code-review-utils--split-comment
-                  (code-review-utils--wrap-text
-                   (oref obj msg)
-                   code-review-fill-column)))
-        (insert l)
-        (insert ?\n))
+      (let ((start (point)))
+        (dolist (l (code-review-utils--split-comment
+                    (code-review-utils--wrap-text
+                     (oref obj msg)
+                     code-review-fill-column)))
+          (insert l)
+          (insert ?\n))
+        (code-review-section--paint-comment start nth))
       (insert ?\n))))
 
 (defun code-review-comment-insert-reactions (reactions context-name comment-id)
@@ -1337,8 +1386,8 @@ Optionally DELETE? flag must be set if you want to remove it."
         (insert ?\n)
         (insert ?\n)))))
 
-(cl-defmethod code-review-comment-insert-lines (obj)
-  "Default insert comment lines in the OBJ."
+(cl-defmethod code-review-comment-insert-lines (obj &optional nth)
+  "Default insert comment lines in the OBJ, the NTH of its thread."
   (magit-insert-section (code-review-code-comment-section obj)
     (let ((heading (concat
                     (propertize "Reviewed by " 'face 'magit-section-heading)
@@ -1350,9 +1399,11 @@ Optionally DELETE? flag must be set if you want to remove it."
       (add-face-text-property 0 (length heading) 'code-review-recent-comment-heading t heading)
       (magit-insert-heading heading)
       (magit-insert-section (code-review-code-comment-section obj)
-        (code-review--insert-html
-         (oref obj msg)
-         (* 3 code-review-section-indent-width))
+        (let ((start (point)))
+          (code-review--insert-html
+           (oref obj msg)
+           (* 3 code-review-section-indent-width))
+          (code-review-section--paint-comment start nth))
         (when-let (reactions-obj (oref obj reactions))
           (code-review-comment-insert-reactions
            reactions-obj
@@ -1403,7 +1454,9 @@ Optionally DELETE? flag must be set if you want to remove it."
 
               (oset outdated-section hidden t)
 
-              (dolist (c (alist-get safe-hunk hunk-groups nil nil 'equal))
+              (cl-loop
+               for c in (alist-get safe-hunk hunk-groups nil nil 'equal)
+               for nth from 0 do
                 (let* ((written-loc (code-review--html-written-loc
                                      (oref c msg)
                                      (* 3 code-review-section-indent-width)))
@@ -1426,9 +1479,11 @@ Optionally DELETE? flag must be set if you want to remove it."
                                                   (oref c author)
                                                   (oref c state)))
                     (magit-insert-section (code-review-outdated-comment-section c)
-                      (code-review--insert-html
-                       (oref c msg)
-                       (* 3 code-review-section-indent-width))
+                      (let ((start (point)))
+                        (code-review--insert-html
+                         (oref c msg)
+                         (* 3 code-review-section-indent-width))
+                        (code-review-section--paint-comment start nth))
                       (when-let (reactions-obj (oref c reactions))
                         (code-review-comment-insert-reactions
                          reactions-obj
@@ -1458,7 +1513,8 @@ A quite good assumption: every comment in an outdated hunk will be outdated."
       (code-review-section-insert-outdated-comment
        comments
        amount-loc)
-    (let ((new-amount-loc amount-loc))
+    (let ((new-amount-loc amount-loc)
+          (nth 0))
       (forward-line)
       (dolist (c comments)
         (when (or (and (code-review-local-comment-section-p c)
@@ -1482,7 +1538,8 @@ A quite good assumption: every comment in an outdated hunk will be outdated."
                    code-review-section-hold-written-comment-count
                    (oref c path)
                    amount-loc-incr))
-            (code-review-comment-insert-lines c)))))))
+            (code-review-comment-insert-lines c nth)
+            (cl-incf nth)))))))
 
 (defun code-review-section-insert-files-changed ()
   (let ((files (a-get (code-review-db--pullreq-raw-infos) 'files)))

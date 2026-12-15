@@ -41,14 +41,29 @@
   :group 'code-review)
 
 (defface code-review-comment-face
-  `((((class color) (background light))
-     ,@(and (>= emacs-major-version 27) '(:extend t))
-     :foreground "DimGrey")
-    (((class color) (background  dark))
-     ,@(and (>= emacs-major-version 27) '(:extend t))
-     :foreground "LightGrey"))
-  "Face for comment sections."
+  '((((background dark)) :foreground "#8cc4e8")
+    (t :foreground "#1f5f99"))
+  "Face of the text of comments, the first of a thread.
+The next ones take colours between its foreground and that of
+`code-review-comment-gradient-end-face', see
+`code-review-comment-gradient-steps'."
   :group 'code-review)
+
+(defface code-review-comment-gradient-end-face
+  '((((background dark)) :foreground "#d6a2e8")
+    (t :foreground "#8a2a8a"))
+  "Face of the text of the comments that end a long thread.
+See `code-review-comment-gradient-steps'."
+  :group 'code-review)
+
+(defcustom code-review-comment-gradient-steps 5
+  "How many comments of a thread the colour of their text goes over.
+The first comment of a thread has the colour of
+`code-review-comment-face', the next ones colours closer and closer
+to that of `code-review-comment-gradient-end-face', which those from
+this one on keep.  1 gives that colour to all but the first."
+  :group 'code-review
+  :type 'natnum)
 
 (defface code-review-thread-face
   `((((class color) (background light))

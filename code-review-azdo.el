@@ -1119,14 +1119,14 @@ Tells nothing when MSG says something."
                       (propertize " NEW" 'font-lock-face 'warning)
                     ""))
           (magit-insert-heading)
-          (dolist (c cs)
+          (cl-loop for c in cs for nth from 0 do
             (let ((obj (code-review-comment-section
                         :author (azdo-core-get c 'author 'login)
                         :msg (or (alist-get 'bodyHTML c) "")
                         :id (alist-get 'databaseId c)
                         :typename "AzdoComment")))
               (code-review--insert-conversation-comment
-               obj (alist-get 'createdAt c))))))))
+               obj (alist-get 'createdAt c) nil nil nth)))))))
   (insert ?\n))
 
 ;;; Status section
