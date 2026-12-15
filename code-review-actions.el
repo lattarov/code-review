@@ -60,7 +60,8 @@
    (position :initarg :position)
    (body     :initarg :body)
    (internal-id :initarg :internal-id)
-   (line-type :initarg :line-type)))
+   (line-type :initarg :line-type)
+   (start-position :initarg :start-position :initform nil)))
 
 (defclass code-review-submit-review ()
   ((state :initform nil)
@@ -154,7 +155,8 @@ If you want only to submit replies, use ONLY-REPLY? as non-nil."
                             :position (oref value position)
                             :body (oref value msg)
                             :internal-id (oref value internalId)
-                            :line-type (oref value line-type))
+                            :line-type (oref value line-type)
+                            :start-position (oref value start-position))
                            local-comments))))
                (forward-line))))))
 
@@ -662,18 +664,31 @@ If a valid ASSIGNEE is provided, use that instead."
 
 ;;;###autoload
 (defun code-review-comment-code-suggestion ()
-  "Add code suggestion box."
+  "Suggest a change of the diff line at point, or of the lines of the region.
+The suggestion starts as a copy of the lines as they are in the file,
+without their diff marker nor the carriage return of CRLF line ends.
+With a region, it replaces all its lines of the new version: the
+comment covers them, where the forge supports it."
   (interactive)
   (let ((section (magit-current-section))
         (pr (code-review-db-get-pullreq)))
-    (if (code-review-supports-p pr 'suggestion)
-        (progn
-          (setq code-review-comment-cursor-pos (point))
-          (with-slots (value type) section
-            (if (string-equal type "hunk")
-                (code-review-comment-add-or-edit t)
-              (message "Suggested not supported in this section."))))
-      (message "Not supported in %s yet." (code-review-forge-name pr)))))
+    (cond
+     ((not (code-review-supports-p pr 'suggestion))
+      (message "Not supported in %s yet." (code-review-forge-name pr)))
+     ((use-region-p)
+      (let ((lines (code-review-comment--region-lines (region-beginning) (region-end))))
+        (if (and (cdr lines) (not (code-review-supports-p pr 'suggestion-range)))
+            (message "Suggestions on several lines are not supported in %s yet."
+                     (code-review-forge-name pr))
+          (deactivate-mark)
+          ;; the comment goes under the last line
+          (goto-char (car (car (last lines))))
+          (let ((code-review-comment--suggestion-lines (and (cdr lines) lines)))
+            (code-review-comment-add-or-edit t)))))
+     ((string-equal (oref section type) "hunk")
+      (code-review-comment-add-or-edit t))
+     (t
+      (message "Suggested not supported in this section.")))))
 
 ;;;###autoload
 (defun code-review-comment-jump-next ()

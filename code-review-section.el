@@ -1003,7 +1003,11 @@ line between its heading and its body.  Show the REACTIONS, a list of
    (heading-face :initform 'code-review-recent-comment-heading)
    (body-face    :initform nil)
    (diffHunk     :initform nil)
-   (line-type    :initarg :line-type)))
+   (line-type    :initarg :line-type)
+   (start-position :initarg :start-position
+                   :initform nil
+                   :documentation "Diff position of the first line of a comment
+on several lines, which ends at `position'; nil on one line.")))
 
 (defclass code-review-reply-comment-section (code-review-base-comment-section)
   ((keymap       :initform 'code-review-reply-comment-section-map)

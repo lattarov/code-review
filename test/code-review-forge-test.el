@@ -75,7 +75,7 @@
                   (gitlab "Gitlab" code-review-submit-gitlab-review-p code-review-submit-gitlab-replies-p
                           (comment-review-without-feedback title))
                   (azdo "Azure DevOps" code-review-submit-azdo-review-p code-review-submit-azdo-replies-p
-                        (comment-review-without-feedback title suggestion))
+                        (comment-review-without-feedback title suggestion suggestion-range))
                   (bitbucket "Bitbucket" code-review-submit-bitbucket-review-p
                              code-review-submit-bitbucket-replies-p
                              ())))
@@ -88,8 +88,8 @@
         (expect (funcall (nth 3 case) (code-review-make-replies-obj pr)) :to-be-truthy))
       (it "supports what it should"
         (dolist (feature '(comment-review-without-feedback title milestone request-review
-                                                           suggestion promote-comment-to-issue
-                                                           nonsense))
+                                                           suggestion suggestion-range
+                                                           promote-comment-to-issue nonsense))
           (expect (code-review-supports-p pr feature)
                   :to-equal (and (memq feature (nth 4 case)) t)))))))
 

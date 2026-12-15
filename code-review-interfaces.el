@@ -113,7 +113,8 @@
 FEATURE is one of `comment-review-without-feedback' (a review with
 the COMMENT verdict does not need a feedback message), `title',
 `milestone', `request-review', `suggestion' (code suggestions in
-comments) and `promote-comment-to-issue'.")
+comments), `suggestion-range' (comments on several lines, so that a
+suggestion replaces them all) and `promote-comment-to-issue'.")
 
 (cl-defmethod code-review-supports-p (_obj _feature)
   "Nothing is supported by default."

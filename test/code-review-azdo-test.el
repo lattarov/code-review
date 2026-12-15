@@ -174,6 +174,31 @@
               :to-be 2)
       (expect (json-serialize added) :to-match "\"content\":\"hi\"")))
 
+  (it "builds thread payloads over several lines of the same side"
+    (let ((range (code-review-azdo-thread-payload pr "src/main.c" 5 "UNCHANGED" "hi" 3)))
+      (expect (azdo-core-get range 'threadContext 'rightFileStart 'line) :to-be 2)
+      (expect (azdo-core-get range 'threadContext 'rightFileEnd 'line) :to-be 4))
+    ;; position 2 is a removed line, on the left side
+    (expect (code-review-azdo-thread-payload pr "src/main.c" 5 "UNCHANGED" "hi" 2)
+            :to-throw 'user-error))
+
+  (it "sends the comments of a review over the lines they cover"
+    (let ((azdo-core-request-function
+           (code-review-azdo-test--fake-http (lambda (&rest _) '(200 . "{}"))))
+          (review (code-review-submit-azdo-review))
+          done)
+      (oset review pr pr)
+      (oset review state "COMMENTED")
+      (oset review local-comments
+            (list (code-review-submit-local-coment :path "src/main.c" :position 5
+                                                   :start-position 3 :body "this"
+                                                   :line-type "UNCHANGED")))
+      (code-review-send-review review (lambda () (setq done t)))
+      (expect (code-review-azdo-test--wait (lambda () done)) :to-be t)
+      (let ((thread (plist-get (car (last code-review-azdo-test--requests)) :body)))
+        (expect (azdo-core-get thread 'threadContext 'rightFileStart 'line) :to-be 2)
+        (expect (azdo-core-get thread 'threadContext 'rightFileEnd 'line) :to-be 4))))
+
   (it "sends a review: threads, feedback and the vote"
     (let ((azdo-core-request-function
            (code-review-azdo-test--fake-http (lambda (&rest _) '(200 . "{}"))))
@@ -578,6 +603,70 @@
                 :to-equal (expand-file-name "src/a.c" dir)))
       (it "compares an added file with an empty buffer, as magit does"
         (expect (ediff-at "^\\+n3") :to-equal '("" "n1\nn2\nn3\n")))))
+  (describe "suggesting a change"
+    :var (sent)
+    (before-each
+      (setq sent nil)
+      (delete-other-windows)
+      (switch-to-buffer "*code-review-azdo-visit-test*")
+      (spy-on 'code-review-new-code-comment
+              :and-call-fake (lambda (_pr obj _cb) (setq sent obj)))
+      (spy-on 'code-review-db--pullreq-raw-comments-update)
+      (spy-on 'code-review--build-buffer))
+    (after-each
+      (when (get-buffer code-review-comment-buffer-name)
+        (with-current-buffer code-review-comment-buffer-name (code-review-comment-quit)))
+      (code-review-comment-reset-global-vars))
+    (cl-flet ((suggest (from to)
+                ;; the region of whole lines FROM to TO, as evil's V selects it
+                (let ((code-review-buffer-name "*code-review-azdo-visit-test*")
+                      (code-review-comment-send-immediately t)
+                      (transient-mark-mode t))
+                  (with-current-buffer code-review-buffer-name
+                    (goto-char (point-min))
+                    (re-search-forward from)
+                    (goto-char (pos-bol))
+                    (push-mark (point) t t)
+                    (re-search-forward to)
+                    (forward-line)
+                    (code-review-comment-code-suggestion))
+                  (when-let* ((editor (get-buffer code-review-comment-buffer-name)))
+                    (with-current-buffer editor
+                      (prog1 (list (buffer-string)
+                                   (buffer-substring-no-properties (pos-bol) (pos-eol))
+                                   (with-current-buffer code-review-comment--context-buffer-name
+                                     (buffer-string)))
+                        (code-review-comment-commit)))))))
+      (it "replaces the lines of the new version in the region, which the thread covers"
+        (pcase-let ((`(,text ,line ,context) (suggest "^ one" "^\\+2b")))
+          (expect text :to-match "```suggestion\none\nTWO\n2b\n```")
+          (expect line :to-equal "one")
+          (expect context :to-match "^>  one\n> -two\n> \\+TWO\n> \\+2b\n   three"))
+        (expect (oref sent start-position) :to-be 1)
+        (expect (oref sent position) :to-be 4)
+        (let ((payload (code-review-azdo-thread-payload
+                        (code-review-db-get-pullreq) (oref sent path) (oref sent position)
+                        (oref sent line-type) (oref sent msg) (oref sent start-position))))
+          (expect (azdo-core-get payload 'threadContext 'rightFileStart 'line) :to-be 1)
+          (expect (azdo-core-get payload 'threadContext 'rightFileEnd 'line) :to-be 3)))
+      (it "leaves out the comments drawn in the region"
+        (expect (car (suggest "^\\+n1" "^\\+n3")) :to-match "```suggestion\nn1\nn2\nn3\n```")
+        (expect (oref sent start-position) :to-be 1)
+        (expect (oref sent position) :to-be 3))
+      (it "keeps the comment on one line when the region has one line of the new version"
+        (expect (car (suggest "^-two" "^\\+TWO")) :to-match "```suggestion\nTWO\n```")
+        (expect (oref sent start-position) :to-be nil)
+        (expect (oref sent position) :to-be 3))
+      (it "refuses a region of removed lines only"
+        (expect (suggest "^-two" "^-two") :to-throw 'user-error))
+      (it "refuses a region over two files"
+        (expect (suggest "^\\+TWO" "^\\+n1") :to-throw 'user-error))
+      (it "keeps the region on forges without comments on several lines"
+        (spy-on 'code-review-supports-p :and-call-fake (lambda (_pr f) (eq f 'suggestion)))
+        (spy-on 'message)
+        (expect (suggest "^ one" "^\\+2b") :to-be nil)
+        (expect 'message :to-have-been-called-with
+                "Suggestions on several lines are not supported in %s yet." "Azure DevOps"))))
   (it "shows the Azure DevOps commands in the dispatch for Azure DevOps PRs only"
     (with-current-buffer "*code-review-azdo-visit-test*"
       (expect (code-review--azdo-p) :to-be-truthy))

@@ -98,7 +98,41 @@
 
   (it "should flat the structure, add state and login to the comment level."
     (let ((group (code-review-utils-make-group sample-raw-comments)))
-      (expect group :to-have-same-items-as sample-grouped-raw-comments))))
+      (expect group :to-have-same-items-as sample-grouped-raw-comments)))
+
+  (it "keeps where a local comment on several lines starts"
+    (let* ((raw '(((author (login . "me")) (state . "LOCAL COMMENT")
+                   (comments (nodes ((internal-id . "x") (bodyText . "this")
+                                     (path . "src/a.c") (position . 5)
+                                     (line-type . "UNCHANGED") (start-position . 2)
+                                     (local? . t)))))))
+           (comment (car (alist-get "src/a.c:5" (code-review-utils-make-group raw)
+                                    nil nil #'equal))))
+      (expect (code-review-local-comment-section-p comment) :to-be-truthy)
+      (expect (oref comment start-position) :to-be 2))))
+
+(describe "A suggestion"
+  (it "copies diff lines as they are in the file"
+    (expect (code-review-comment--file-text "+\tfoo\r") :to-equal "\tfoo")
+    (expect (code-review-comment--file-text " bar") :to-equal "bar")
+    (expect (code-review-comment--file-text "-baz") :to-equal "baz")
+    (expect (code-review-comment--file-text "") :to-equal ""))
+  (it "of the line at point drops the carriage returns of CRLF line ends"
+    (let ((code-review-new-buffer-window-strategy #'switch-to-buffer))
+      (code-review-test-render
+       nil (concat "diff --git src/a.c src/a.c\n--- src/a.c\n+++ src/a.c\n"
+                   "@@ -1,2 +1,2 @@\n one\r\n-two\r\n+TWO\r\n")))
+    (unwind-protect
+        (with-current-buffer code-review-buffer-name
+          (goto-char (point-min))
+          (re-search-forward "^\\+TWO")
+          (code-review-comment-code-suggestion)
+          (with-current-buffer code-review-comment-buffer-name
+            (expect (buffer-string) :to-match "```suggestion\nTWO\n```")
+            (expect (buffer-substring-no-properties (pos-bol) (pos-eol)) :to-equal "TWO")
+            (code-review-comment-quit)))
+      (code-review-comment-reset-global-vars)
+      (code-review-test-clean-up))))
 
 (describe "Single top-level comment"
   (after-each (delete-other-windows))

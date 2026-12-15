@@ -148,6 +148,13 @@ A cons (BEFORE . AFTER) of lines kept around the commented line."
   "Diff context for the next edit buffer, shown by `code-review-comment--display'.
 See `code-review-comment--diff-context' for its form.")
 
+(defvar code-review-comment--suggestion-lines nil
+  "The lines a suggestion replaces, when it is on several lines.
+A list of (BOL . TEXT) for each line of the new version, TEXT as in
+the file (see `code-review-comment--file-text'), bound around
+`code-review-comment-add-or-edit' with point on the last line.  Nil
+for a suggestion on the line at point.")
+
 (defun code-review-comment--enclosing-section (type &optional section)
   "Return the innermost section of TYPE containing SECTION or point."
   (let ((s (or section (magit-current-section))))
@@ -192,10 +199,13 @@ side a line does not exist or when HUNK has no ranges."
 
 (defun code-review-comment--diff-context ()
   "Return the diff lines around the line commented at point.
-The value is a plist (:path PATH :lines LINES :target INDEX), LINES
-being the hunk's diff lines (comments excluded) and INDEX the position
-of the commented line in it.  Point may be on a diff line or on a
-comment attached to one.  Return nil outside of a hunk."
+The value is a plist (:path PATH :lines LINES :first FIRST :target
+INDEX), LINES being the hunk's diff lines (comments excluded) and INDEX
+the position of the commented line in it.  Point may be on a diff line
+or on a comment attached to one.  FIRST is the position of the first
+line of a suggestion on several lines, ending at INDEX (see
+`code-review-comment--suggestion-lines'), and INDEX otherwise.  Return
+nil outside of a hunk."
   (when-let* ((hunk (code-review-comment--enclosing-section 'hunk))
               ((oref hunk content))
               (target (code-review-comment--hunk-target-bol hunk))
@@ -203,13 +213,18 @@ comment attached to one.  Return nil outside of a hunk."
               (index (cl-position target lines :key #'car)))
     (list :path (ignore-errors (alist-get 'path (oref hunk value)))
           :lines (mapcar #'cadr lines)
+          :first (or (and code-review-comment--suggestion-lines
+                          (cl-position (caar code-review-comment--suggestion-lines)
+                                       lines :key #'car))
+                     index)
           :target index)))
 
 (defun code-review-comment--context-buffer (context)
   "Fill and return the context buffer for CONTEXT."
-  (pcase-let* (((map :path :lines :target) context)
+  (pcase-let* (((map :path :lines :first :target) context)
+               (first (or first target))
                (`(,before . ,after) code-review-comment-context-lines)
-               (from (max 0 (- target before)))
+               (from (max 0 (- first before)))
                (to (min (length lines) (+ target after 1)))
                (buffer (get-buffer-create code-review-comment--context-buffer-name)))
     (with-current-buffer buffer
@@ -221,9 +236,10 @@ comment attached to one.  Return nil outside of a hunk."
                               (?+ 'magit-diff-added)
                               (?- 'magit-diff-removed)
                               (_ 'magit-diff-context))
-                 do (insert (propertize (if (= i target) "> " "  ")
-                                        'face (if (= i target) 'warning 'shadow))
-                            (propertize line 'face (if (= i target)
+                 for marked = (<= first i target)
+                 do (insert (propertize (if marked "> " "  ")
+                                        'face (if marked 'warning 'shadow))
+                            (propertize line 'face (if marked
                                                        (pcase face
                                                          ('magit-diff-added 'magit-diff-added-highlight)
                                                          ('magit-diff-removed 'magit-diff-removed-highlight)
@@ -236,7 +252,10 @@ comment attached to one.  Return nil outside of a hunk."
       (setq header-line-format
             (concat (propertize "Commenting on " 'face 'shadow)
                     (propertize (or path "this diff") 'face 'magit-filename)
-                    (propertize "  (the line marked >)" 'face 'shadow))))
+                    (propertize (if (< first target)
+                                    "  (the lines marked >)"
+                                  "  (the line marked >)")
+                                'face 'shadow))))
     buffer))
 
 (defun code-review-comment--display (buffer)
@@ -385,17 +404,63 @@ Optionally define a MSG."
            (oref obj title)
            (oref obj body))))
 
+(defun code-review-comment--file-text (line)
+  "Diff LINE as it is in the file.
+Without its diff marker (+, - or space), nor the carriage return that
+a file with CRLF line ends leaves at the end of each line."
+  (string-remove-suffix "\r" (if (string-empty-p line) line (substring line 1))))
+
+(defun code-review-comment--diff-position (head-pos)
+  "Diff position of the line at point, in a file whose diff starts at HEAD-POS.
+The lines of the comments drawn above it in the file are not counted."
+  (let ((current-line (line-number-at-pos))
+        (amount-loc 0))
+    (save-excursion
+      (while (and (not (looking-at
+                        "Comment by\\|Reviewed by\\|Reply by\\|modified\\|new file\\|deleted"))
+                  (not (equal (point) (point-min))))
+        (forward-line -1))
+      (when-let* ((section (magit-current-section)))
+        (with-slots (type value) section
+          (unless (equal type 'file)
+            (setq amount-loc (or (oref value amount-loc) 0))))))
+    (+ 1 (- current-line amount-loc head-pos))))
+
+(defun code-review-comment--region-lines (beg end)
+  "Lines of the new version between BEG and END, in one hunk of the diff.
+A list of (BOL . TEXT), see `code-review-comment--suggestion-lines'.
+Removed lines and comments are left out: a suggestion replaces lines of
+the new version.  END at the beginning of a line, as a region of whole
+lines ends, leaves that line out."
+  (let* ((last (if (and (> end beg) (save-excursion (goto-char end) (bolp)))
+                   (1- end)
+                 end))
+         (hunk (save-excursion
+                 (goto-char beg)
+                 (code-review-comment--enclosing-section 'hunk)))
+         (from (save-excursion (goto-char beg) (pos-bol)))
+         (to (save-excursion (goto-char last) (pos-bol))))
+    (unless (and hunk
+                 (eq hunk (save-excursion
+                            (goto-char last)
+                            (code-review-comment--enclosing-section 'hunk))))
+      (user-error "Select lines of a single hunk of the diff"))
+    (or (cl-loop for (bol text) in (code-review-comment--hunk-lines hunk)
+                 when (and (<= from bol to)
+                           (or (string-empty-p text)
+                               (memq (aref text 0) '(?\s ?+))))
+                 collect (cons bol (code-review-comment--file-text text)))
+        (user-error "Select lines of the new version: a suggestion replaces them"))))
+
 (cl-defmethod code-review-comment-handler-add-or-edit (obj)
   "Add a comment in the OBJ."
   ;;; only hunks allowed here
   (with-slots (type) (magit-current-section)
     (if (not (equal type 'hunk))
         (message "You can't add text over unspecified region.")
-      (let* ((current-line (line-number-at-pos))
-             (line (save-excursion
-                     (buffer-substring-no-properties
-                      (line-beginning-position)
-                      (line-end-position))))
+      (let* ((line (buffer-substring-no-properties
+                    (line-beginning-position)
+                    (line-end-position)))
              (line-type (cond
                          ((string-prefix-p "-" line)
                           "REMOVED")
@@ -403,42 +468,37 @@ Optionally define a MSG."
                           "ADDED")
                          (t
                           "UNCHANGED")))
+             (head-pos (a-get obj 'head-pos))
+             (range (and code-review-comment-suggestion?
+                         code-review-comment--suggestion-lines))
              (suggestion
               (format "%s\n\n```suggestion\n%s\n```\n"
                       code-review-comment-suggestion-msg
-                      (substring line 1)))
-             (amount-loc nil))
-        (save-excursion
-          (while (and (not (looking-at
-                            "Comment by\\|Reviewed by\\|Reply by\\|modified\\|new file\\|deleted"))
-                      (not (equal (point) (point-min))))
-            (forward-line -1))
-          (let ((section (magit-current-section)))
-            (if (not section)
-                (setq amount-loc 0)
-              (with-slots (type value) section
-                (if (equal type 'file)
-                    (setq amount-loc 0)
-                  (setq amount-loc (or (oref value amount-loc) 0)))))))
-
-        (let* ((diff-pos (+ 1 (- current-line
-                                 amount-loc
-                                 (a-get obj 'head-pos))))
-               (local-comment (code-review-local-comment-section
-                               :state "LOCAL COMMENT"
-                               :author (code-review-utils--git-get-user)
-                               :path (a-get obj 'path)
-                               :position diff-pos
-                               :line-type line-type
-                               :send? (or code-review-comment-send?
-                                          code-review-comment-send-immediately))))
-          (setq code-review-comment-uncommitted local-comment)
-          (if code-review-comment-suggestion?
-              (progn
-                (code-review-comment-add suggestion)
-                (with-current-buffer (get-buffer code-review-comment-buffer-name)
-                  (forward-line -2)))
-            (code-review-comment-add)))))))
+                      (if range
+                          (mapconcat #'cdr range "\n")
+                        (code-review-comment--file-text line))))
+             (local-comment (code-review-local-comment-section
+                             :state "LOCAL COMMENT"
+                             :author (code-review-utils--git-get-user)
+                             :path (a-get obj 'path)
+                             :position (code-review-comment--diff-position head-pos)
+                             :start-position (when range
+                                               (save-excursion
+                                                 (goto-char (caar range))
+                                                 (code-review-comment--diff-position head-pos)))
+                             :line-type line-type
+                             :send? (or code-review-comment-send?
+                                        code-review-comment-send-immediately))))
+        (setq code-review-comment-uncommitted local-comment)
+        (if code-review-comment-suggestion?
+            (progn
+              (code-review-comment-add suggestion)
+              (with-current-buffer (get-buffer code-review-comment-buffer-name)
+                ;; on the first line suggested
+                (goto-char (point-max))
+                (when (re-search-backward "^```suggestion\n" nil t)
+                  (forward-line))))
+          (code-review-comment-add))))))
 
 
 ;;;###autoload
@@ -519,6 +579,7 @@ Inform if a SUGGESTION-CODE? is being proposed."
                                           (outdated)
                                           (reply?)
                                           (line-type . ,(oref obj line-type))
+                                          (start-position . ,(oref obj start-position))
                                           (local? . t)))))))
 
     (when (oref obj edit?)

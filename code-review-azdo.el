@@ -157,7 +157,7 @@ OWNER is \"org/project\", REPO the repository name, NUMBER the PR id.")
 
 (cl-defmethod code-review-supports-p ((_pr code-review-azdo-repo) feature)
   "Non-nil if Azure DevOps supports FEATURE."
-  (and (memq feature '(comment-review-without-feedback title suggestion)) t))
+  (and (memq feature '(comment-review-without-feedback title suggestion suggestion-range)) t))
 
 (cl-defmethod code-review-azdo--org ((pr code-review-azdo-repo))
   "Organization of PR."
@@ -1281,13 +1281,26 @@ AZDO is its azdo infos; INDENT prefixes each line."
   "JSON comment object with CONTENT replying to PARENT."
   `((content . ,content) (commentType . 1) (parentCommentId . ,(or parent 0))))
 
-(defun code-review-azdo-thread-payload (pr path position line-type body)
-  "Payload creating a thread on PR at PATH/POSITION (LINE-TYPE) with BODY."
+(defun code-review-azdo-thread-payload (pr path position line-type body
+                                           &optional start-position)
+  "Payload creating a thread on PR at PATH/POSITION (LINE-TYPE) with BODY.
+With START-POSITION, the thread covers the lines from there to
+POSITION, which must be on the same side: applying a suggestion
+replaces them all."
   (let* ((table (cdr (assoc path (code-review-azdo--tables (oref pr raw-diff)))))
          (side-line (and table (code-review-azdo-position->line table position line-type)))
+         (start-side-line (if start-position
+                              (and table (code-review-azdo-position->line
+                                          table start-position line-type))
+                            side-line))
          (iteration (azdo-core-get (oref pr raw-infos) 'azdo 'latest-iteration)))
     (unless side-line
       (user-error "Cannot map diff position %s of %s to a line" position path))
+    (unless (and start-side-line
+                 (eq (car start-side-line) (car side-line))
+                 (<= (cdr start-side-line) (cdr side-line)))
+      (user-error "Cannot map diff positions %s to %s of %s to lines"
+                  start-position position path))
     (pcase-let* ((`(,side . ,line) side-line)
                  (start (if (eq side 'left) 'leftFileStart 'rightFileStart))
                  (end (if (eq side 'left) 'leftFileEnd 'rightFileEnd)))
@@ -1295,7 +1308,7 @@ AZDO is its azdo infos; INDENT prefixes each line."
         (status . "active")
         (threadContext
          (filePath . ,(concat "/" path))
-         (,start (line . ,line) (offset . 1))
+         (,start (line . ,(cdr start-side-line)) (offset . 1))
          (,end (line . ,line) (offset . 1)))
         ,@(when iteration
             `((pullRequestThreadContext
@@ -1365,7 +1378,8 @@ runs on the PR and review buffer current now."
 Once posted, COMMENT leaves the pending review."
   (let ((payload (code-review-azdo-thread-payload
                   pr (oref comment path) (oref comment position)
-                  (oref comment line-type) (oref comment body))))
+                  (oref comment line-type) (oref comment body)
+                  (oref comment start-position))))
     (code-review-azdo--then-forget
      (lambda () (code-review-azdo--post-thread-deferred pr payload))
      (code-review-azdo--forget-raw-comment comment))))
@@ -1437,7 +1451,8 @@ Once posted, COMMENT leaves the pending review."
   "Create a thread on PR from LOCAL-COMMENT, then call CALLBACK."
   (let ((payload (code-review-azdo-thread-payload
                   pr (oref local-comment path) (oref local-comment position)
-                  (oref local-comment line-type) (oref local-comment msg))))
+                  (oref local-comment line-type) (oref local-comment msg)
+                  (oref local-comment start-position))))
     (code-review-azdo--run-all
      (list (lambda () (code-review-azdo--post-thread-deferred pr payload)))
      callback "comment")))
