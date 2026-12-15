@@ -440,6 +440,8 @@ buffer.  In the comment editor, \\<code-review-comment-mode-map>\\[code-review-c
     (define-key map [remap +fold/close] 'magit-section-hide)
     (define-key map [remap +fold/open] 'magit-section-show)
     (define-key map [remap +fold/toggle] 'magit-section-toggle)
+    ;; evil's normal state binds RET to move a line down
+    (define-key map [remap evil-ret] 'code-review-comment-add-or-edit)
     (dolist (cmd '(magit-push magit-reset-quickly magit-reset magit-delete-thing
                    magit-file-untrack magit-revert-no-commit magit-revert
                    magit-submodule magit-subtree magit-git-command

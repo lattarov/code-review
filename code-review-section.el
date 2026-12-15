@@ -1055,6 +1055,15 @@ line between its heading and its body.  Show the REACTIONS, a list of
     map)
   "Keymaps for outdated-comment sections.")
 
+(defvar code-review-hunk-section-map
+  (let ((map (make-sparse-keymap)))
+    ;; evil-collection binds RET in magit's hunk map to visit the file,
+    ;; and a section's map wins over the mode's
+    (define-key map (kbd "RET") 'code-review-comment-add-or-edit)
+    (set-keymap-parent map magit-hunk-section-map)
+    map)
+  "Keymap of the diff hunks of a review: magit's, where RET comments.")
+
 (defvar code-review-binary-file-section-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "RET") 'code-review-utils--visit-binary-file-at-point)
@@ -1572,6 +1581,8 @@ Please Report this Bug" path-name))
         (magit-insert-section section (hunk `((value . ,value)
                                               (path . ,path-name)
                                               (head-pos . ,head-pos)))
+          ;; read when the section is finished, after this body
+          (oset section keymap 'code-review-hunk-section-map)
           (insert (propertize (concat heading "\n")
                               'font-lock-face 'magit-diff-hunk-heading))
           (magit-insert-heading)

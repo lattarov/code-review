@@ -46,6 +46,25 @@
       (expect (command-remapping 'magit-jump-to-diffstat-or-diff) :to-be 'code-review-jump-to-files)
       (dolist (cmd '(magit-push magit-reset-quickly magit-reset magit-revert magit-delete-thing))
         (expect (command-remapping cmd) :to-be 'code-review-not-here))))
+  (it "comment on RET in the diff, even when evil-collection makes it visit the file"
+    (let ((evil-collection-ret (lookup-key magit-hunk-section-map (kbd "RET"))))
+      (unwind-protect
+          (progn
+            ;; what `evil-collection-magit-adjust-section-bindings' does
+            (define-key magit-hunk-section-map (kbd "RET") 'magit-diff-visit-worktree-file)
+            (define-key magit-hunk-section-map (kbd "S-<return>") 'magit-diff-visit-file)
+            (with-current-buffer code-review-buffer-name
+              (dolist (line '("^@@ -1,3" "^ one" "^-two" "^\\+TWO"))
+                (goto-char (point-min))
+                (re-search-forward line)
+                (expect (key-binding (kbd "RET")) :to-be 'code-review-comment-add-or-edit))
+              ;; the rest of magit's hunk keys still work, remapped as usual
+              (expect (key-binding (kbd "S-<return>")) :to-be 'code-review-visit-file)))
+        (define-key magit-hunk-section-map (kbd "RET") evil-collection-ret)
+        (define-key magit-hunk-section-map (kbd "S-<return>") nil))))
+  (it "comment on RET where evil's normal state moves a line down"
+    (with-current-buffer code-review-buffer-name
+      (expect (command-remapping 'evil-ret) :to-be 'code-review-comment-add-or-edit)))
   (it "refuse magit's repository commands"
     (expect (code-review-not-here) :to-throw 'user-error))
   (it "jump to their sections like magit-status-jump"
