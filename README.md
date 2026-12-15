@@ -20,9 +20,7 @@ The Emacs everywhere goal continues. These are the main features of
 - Modern UI using [magit-section](https://emacsair.me/2020/01/23/magit-section/) and [transient](https://github.com/magit/transient)
 - Read Pull Request comments
 - Reply to comments
-- Include code suggestions with `C-c C-s`, of the diff line at point or of the
-  lines of the region. On Azure DevOps the comment covers all of them, so
-  applying the suggestion replaces them.
+- Include code suggestions
 - View `outdated` comments with the right diff hunk context
 - Approve, Reject or Request Changes for your PRs
 - Integrated with `forge-topic-view` via `code-review-forge-pr-at-point`
@@ -38,11 +36,7 @@ The Emacs everywhere goal continues. These are the main features of
 - Promote comments to new issues.
 - Save/Resume in-progress Reviews
 - Visit binary files in Dired or Remote. Example [here](https://github.com/wandersoncferreira/code-review/pull/90)
-- Mention user with `C-c @` in `*code-review-comment*` buffer. On Azure DevOps
-  the editor shows a mention as `@Name <id>`.
-- Comments are coloured, from `code-review-comment-face` to
-  `code-review-comment-gradient-end-face` as a thread grows (see
-  `code-review-comment-gradient-steps`).
+- Mention user with `C-c @` in `*code-review-comment*` buffer.
 
 Highly recommend using the transient menu in the `*Code Review*` buffer by pressing `r`.
 
