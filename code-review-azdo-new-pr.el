@@ -404,6 +404,9 @@ does not."
         (insert (car prefill) "\n\n" (cdr prefill) "\n"))
       (goto-char (point-min))
       (gfm-mode)
+      (code-review-comment-show-mentions
+       code-review-azdo--mention-regexp
+       (code-review-azdo--mention-name-function (plist-get ctx :org)))
       (code-review-azdo-new-pr-mode)
       (setq code-review-azdo-new-pr--ctx ctx
             header-line-format (code-review-azdo-new-pr--header-line ctx)))

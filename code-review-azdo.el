@@ -1545,6 +1545,21 @@ shows), `name' (the unique name), `id' and `team'."
   "Azure DevOps mention of USER: @<id>, which notifies them."
   (format "@<%s>" (upcase (alist-get 'id user))))
 
+(defun code-review-azdo--mention-name-function (org)
+  "Function returning the cached name of the person of ORG with an id, or nil."
+  (let ((names (make-hash-table :test #'equal)))
+    (lambda (id)
+      (let ((key (downcase id)))
+        (or (gethash key names)
+            (when-let* ((name (code-review-azdo--cache-safely
+                                (code-review-azdo-db-identity-name org key))))
+              (puthash key name names)))))))
+
+(cl-defmethod code-review-mention-names ((pr code-review-azdo-repo))
+  "Mentions @<GUID> of PR, named from the cache of people."
+  (cons code-review-azdo--mention-regexp
+        (code-review-azdo--mention-name-function (code-review-azdo--org pr))))
+
 (defun code-review-azdo--add-reviewers (pr ids required)
   "Add IDS as reviewers of PR, REQUIRED or optional, then reload.
 People already on the PR are skipped, and no `vote' is sent, so a

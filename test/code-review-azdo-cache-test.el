@@ -242,6 +242,43 @@
                  names "o")
                 :to-equal "hi @Bob and @Zoe, not @<ffffffff-0000-0000-0000-000000000000>"))))
 
+  (it "shows mentions in the comment editor by name and id, keeping the text"
+    (code-review-azdo-test--fresh
+      (code-review-azdo-db-put-identities
+       "o" `(((id . ,code-review-azdo-cache-test--bob) (displayName . "Bob Builder"))))
+      (let* ((bob (concat "@<" (upcase code-review-azdo-cache-test--bob) ">"))
+             (unknown "@<FFFFFFFF-0000-0000-0000-000000000000>")
+             (text (format "ping %s and %s" bob unknown)))
+        (with-temp-buffer
+          (spy-on 'code-review-db-get-pullreq :and-return-value pr)
+          (setq-local code-review-db--pullreq-id 42)
+          (code-review-comment-mode)
+          (insert text)
+          (font-lock-ensure)
+          (goto-char (point-min))
+          (search-forward bob)
+          (expect (get-text-property (match-beginning 0) 'display)
+                  :to-equal (format "@Bob Builder <%s>" (upcase code-review-azdo-cache-test--bob)))
+          (expect (get-text-property (match-beginning 0) 'face) :to-equal 'code-review-mention-face)
+          (search-forward unknown)
+          (expect (get-text-property (match-beginning 0) 'display) :to-be nil)
+          (expect (get-text-property (match-beginning 0) 'face) :to-equal 'code-review-mention-face)
+          ;; what is sent
+          (expect (buffer-substring-no-properties (point-min) (point-max)) :to-equal text)
+          ;; and the name goes away with the mention
+          (goto-char (point-min))
+          (search-forward bob)
+          (delete-char -1)
+          (font-lock-ensure)
+          (expect (text-property-not-all (point-min) (point-max) 'display nil) :to-be nil)))))
+
+  (it "leaves mentions as they are in the comment editor of other forges"
+    (spy-on 'code-review-db-get-pullreq :and-return-value (code-review-github-repo))
+    (with-temp-buffer
+      (setq-local code-review-db--pullreq-id 1)
+      (code-review-comment-mode)
+      (expect code-review-comment--mention-keyword :to-be nil)))
+
   (it "renders mentions by name in normalized comments"
     (code-review-azdo-test--fresh
       (let* ((data (code-review-azdo-test--data))

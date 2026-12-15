@@ -174,6 +174,16 @@ from the local branch of that name."
   "Mention USER by login: @login."
   (concat "@" (alist-get 'login user)))
 
+(cl-defgeneric code-review-mention-names (obj)
+  "How the comment editor of OBJ's PR names the people mentioned.
+Nil when mentions already read as names, or (REGEXP . FUNCTION): the
+mentions match REGEXP, and FUNCTION returns the name of the person
+whose id is its group 1, or nil.")
+
+(cl-defmethod code-review-mention-names (_obj)
+  "Mentions read as names."
+  nil)
+
 (cl-defgeneric code-review-set-thread-status-at-point (obj)
   "Ask for and set the status of the comment thread at point in OBJ's review.")
 

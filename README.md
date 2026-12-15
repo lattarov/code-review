@@ -38,7 +38,8 @@ The Emacs everywhere goal continues. These are the main features of
 - Promote comments to new issues.
 - Save/Resume in-progress Reviews
 - Visit binary files in Dired or Remote. Example [here](https://github.com/wandersoncferreira/code-review/pull/90)
-- Mention user with `C-c @` in `*code-review-comment*` buffer.
+- Mention user with `C-c @` in `*code-review-comment*` buffer. On Azure DevOps
+  the editor shows a mention as `@Name <id>`.
 - Comments are coloured, from `code-review-comment-face` to
   `code-review-comment-gradient-end-face` as a thread grows (see
   `code-review-comment-gradient-steps`).

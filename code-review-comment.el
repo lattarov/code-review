@@ -823,12 +823,40 @@ Send with \\[code-review-comment-remote-edit-commit], abort with \
     (set-keymap-parent map markdown-mode-map)
     map))
 
+(defvar-local code-review-comment--mention-keyword nil
+  "The font-lock keyword of `code-review-comment-show-mentions', or nil.")
+
+(defun code-review-comment--mention-face (name-function)
+  "Face and display of the mention just matched, named by NAME-FUNCTION."
+  (let* ((id (match-string-no-properties 1))
+         (name (funcall name-function id)))
+    (if name
+        `(face code-review-mention-face display ,(format "@%s <%s>" name id))
+      'code-review-mention-face)))
+
+(defun code-review-comment-show-mentions (regexp name-function)
+  "Show the mentions matching REGEXP in the current buffer as @NAME <ID>.
+Only shown so: the text, which notifies the person, is kept.  ID is
+group 1 of REGEXP, and NAME-FUNCTION returns the name of the person
+with that ID, or nil to show the mention as it is."
+  (when code-review-comment--mention-keyword
+    (font-lock-remove-keywords nil (list code-review-comment--mention-keyword)))
+  (setq code-review-comment--mention-keyword
+        `(,regexp (0 (code-review-comment--mention-face ',name-function) t)))
+  ;; markdown-mode lets font-lock manage `display', so the name goes
+  ;; away with the mention
+  (font-lock-add-keywords nil (list code-review-comment--mention-keyword) 'append)
+  (font-lock-flush))
+
 (define-derived-mode code-review-comment-mode markdown-mode "Code Review Comment"
   "Edit a comment, the review feedback, or the PR title or description.
 \\<code-review-comment-mode-map>\\[code-review-comment-commit] sends, \\[code-review-comment-quit] cancels.
 
 \\{code-review-comment-mode-map}"
-  (setq-local header-line-format '(:eval (code-review-comment--header-line))))
+  (setq-local header-line-format '(:eval (code-review-comment--header-line)))
+  (when-let* ((pr (and code-review-db--pullreq-id (code-review-db-get-pullreq)))
+              (mentions (code-review-mention-names pr)))
+    (code-review-comment-show-mentions (car mentions) (cdr mentions))))
 
 (provide 'code-review-comment)
 ;;; code-review-comment.el ends here

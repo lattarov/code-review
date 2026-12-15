@@ -158,6 +158,8 @@
         ;; one commit: its subject is the title; the default template the body
         (expect (buffer-string) :to-equal "fix: freeze\n\n## What?\n")
         (expect (eval (cadr (list nil header-line-format)) t) :to-match "create the PR into main")
+        ;; mentions inserted with C-c @ show who they are
+        (expect (car code-review-comment--mention-keyword) :to-equal code-review-azdo--mention-regexp)
         (expect (length (window-list)) :to-equal 2)
         (expect (with-current-buffer code-review-comment--context-buffer-name (buffer-string))
                 :to-match "topics/me/fix_freeze → main")))

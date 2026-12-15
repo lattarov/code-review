@@ -65,6 +65,11 @@ this one on keep.  1 gives that colour to all but the first."
   :group 'code-review
   :type 'natnum)
 
+(defface code-review-mention-face
+  '((t :inherit font-lock-constant-face))
+  "Face of the people mentioned in the comment editor."
+  :group 'code-review)
+
 (defface code-review-thread-face
   `((((class color) (background light))
      ,@(and (>= emacs-major-version 27) '(:extend t))
